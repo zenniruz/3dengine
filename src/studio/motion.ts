@@ -1,0 +1,188 @@
+import { Matrix4, Quaternion, Vector3 } from 'three'
+import { MAX_SAMPLES, applyDelta, limit, matrix, origin, quat, rotation, uniqueName, vec, worldMatrices } from './rig'
+import type { Joint, Key, Motion, Point, Transform } from './rig'
+
+export function sample(keys: Key[] | undefined, frame: number): Transform {
+  if (!keys?.length) return origin()
+  if (frame <= keys[0].frame) return keys[0]
+  let right = keys.length - 1, left = 1
+  if (frame >= keys[right].frame) return keys[right]
+  while (left < right) {
+    const mid = (left + right) >>> 1
+    if (keys[mid].frame < frame) left = mid + 1
+    else right = mid
+  }
+  const a = keys[right - 1], b = keys[right]
+  const t = (frame - a.frame) / (b.frame - a.frame)
+  return {
+    position: vec(a.position).lerp(vec(b.position), t).toArray(),
+    rotation: quat(a.rotation).slerp(quat(b.rotation), t).normalize().toArray(),
+    scale: vec(a.scale).lerp(vec(b.scale), t).toArray(),
+  }
+}
+export function poseAt(bones: Joint[], clip: Motion, frame: number) {
+  return bones.map((b, i) => applyDelta(b, sample(clip.tracks[i], frame)))
+}
+export function setKey(clip: Motion, id: number, frame: number, value?: Transform) {
+  const tracks = { ...clip.tracks }
+  const keys = (tracks[id] || []).filter(k => k.frame !== frame)
+  if (value) keys.push({ ...value, frame })
+  if (keys.length) tracks[id] = keys.sort((a, b) => a.frame - b.frame)
+  else delete tracks[id]
+  return { ...clip, tracks }
+}
+export function shiftKey(clip: Motion, id: number, from: number, to: number) {
+  const key = clip.tracks[id]?.find(k => k.frame === from)
+  if (!key || from === to) return clip
+  return setKey(setKey(clip, id, from), id, limit(Math.round(to), 0, clip.frames), key)
+}
+export function emptyMotion(clips: Motion[]): Motion {
+  return { name: uniqueName('New clip', clips.map(c => c.name)), frames: 72, tracks: {} }
+}
+
+// Common DCC conventions (including Mixamo and _l/_r humanoids). Unknown nodes
+// still map by normalized name; this is deliberately not a general anatomy solver.
+const aliases: Record<string, string> = {
+  pelvis: 'hips', spine01: 'spine', spine1: 'chest', spine2: 'chest', spine02: 'chest', spine03: 'chest',
+  clavicle: 'shoulder', arm: 'upperarm', lowerarm: 'forearm', upleg: 'thigh', leg: 'shin', calf: 'shin',
+  toebase: 'toe', ball: 'toe', neck01: 'neck',
+}
+export function role(name: string) {
+  let n = name.toLowerCase().replace(/^.*mixamorig\d*/, '').replace(/^def[-_]/, '')
+  let side = ''
+  const word = n.match(/left|right/)
+  if (word) {
+    side = word[0][0]; n = n.replace(word[0], '')
+  } else if (/^[lr][_.-]/.test(n)) {
+    side = n[0]; n = n.slice(2)
+  } else if (/(?:[_.-]|arm|leg|shoulder|clavicle|hand|thigh|shin|calf|foot|toe|ball)[lr]$/.test(n)) {
+    side = n.slice(-1); n = n.slice(0, -1)
+  }
+  n = n.replace(/[^a-z0-9]/g, '')
+  return (Object.hasOwn(aliases, n) ? aliases[n] : n) + (side ? '_' + side : '')
+}
+
+// Transfer animation in the source's *rest basis*, rather than copying Euler
+// angles. Unmapped helpers keep their local rest transforms and inherit motion.
+export function retarget(source: Joint[], target: Joint[], motion: Motion): Motion {
+  if ((motion.frames + 1) * target.length > MAX_SAMPLES) throw new Error('Motion is too long for this skeleton.')
+  const from = worldMatrices(source), to = worldMatrices(target)
+  const rotations = (mats: typeof from) => mats.map(m => {
+    const q = new Quaternion(); m.decompose(new Vector3(), q, new Vector3()); return q.normalize()
+  })
+  const sourceRest = rotations(from), targetRest = rotations(to)
+  const roles = source.map(b => role(b.name))
+  const map = target.map(b => {
+    const exact = source.findIndex(j => j.name.toLowerCase() === b.name.toLowerCase())
+    return exact >= 0 ? exact : roles.indexOf(role(b.name))
+  })
+  if (map.every(i => i < 0)) throw new Error('No matching bone names. Rename corresponding joints before importing motion.')
+  const height = (mats: typeof from) => {
+    const ys = mats.map(m => m.elements[13])
+    return Math.max(...ys) - Math.min(...ys) || 1
+  }
+  const ratio = height(to) / height(from)
+  const tracks: Motion['tracks'] = {}
+  const translates = target.map(b => b.parent === -1 || role(b.name) === 'hips')
+  for (let frame = 0; frame <= motion.frames; frame++) {
+    const animated = worldMatrices(source, poseAt(source, motion, frame)), srcQ = rotations(animated)
+    const mapped: { q: Quaternion; world: Matrix4 }[] = []
+    const root = { q: new Quaternion(), world: new Matrix4() }
+    function solve(i: number): typeof root {
+      if (mapped[i]) return mapped[i]
+      const b = target[i], j = map[i]
+      const parent = b.parent < 0 ? root : solve(b.parent)
+      if (j < 0) return mapped[i] = {
+        q: parent.q.clone().multiply(quat(b.rotation)), world: parent.world.clone().multiply(matrix(b)),
+      }
+      const q = srcQ[j].clone().multiply(sourceRest[j].clone().invert()).multiply(targetRest[i])
+      const local = parent.q.clone().invert().multiply(q)
+      const k: Key = { ...origin(), frame, rotation: quat(b.rotation).invert().multiply(local).normalize().toArray() }
+      if (translates[i]) {
+        // Translate in world space, then undo the *animated target* parent. This
+        // handles a rotated/scaled root above the hips without applying it twice.
+        const shift = new Vector3().setFromMatrixPosition(animated[j]).sub(new Vector3().setFromMatrixPosition(from[j]))
+        const position = new Vector3().setFromMatrixPosition(to[i]).addScaledVector(shift, ratio)
+        k.position = position.applyMatrix4(parent.world.clone().invert()).sub(vec(b.position)).toArray()
+      }
+      ;(tracks[i] ??= []).push(k)
+      return mapped[i] = { q, world: parent.world.clone().multiply(matrix(applyDelta(b, k))) }
+    }
+    target.forEach((_, i) => solve(i))
+  }
+  return { ...motion, tracks }
+}
+
+// Original pose curves for the demo and proportion-based A/T template. Each is
+// stored as ordinary editable keys rather than an opaque procedural controller.
+export function motionLibrary(bones: Joint[], height: number): Motion[] {
+  const list: Motion[] = []
+  let clip: Motion
+  function start(name: string, frames: number) {
+    clip = { name, frames, tracks: {} }
+    list.push(clip)
+  }
+  function key(name: string, at: number, angles: Point, y = 0, z = 0) {
+    const i = bones.findIndex(b => b.name === name)
+    if (i < 0) return
+    const k: Key = { ...origin(), frame: Math.round(at * clip.frames), rotation: rotation(angles), position: [0, y * height, z * height] }
+    ;(clip.tracks[i] ??= []).push(k)
+  }
+  const sides = [['L', 1], ['R', -1]] as const
+  const armAngle = (side: string) => {
+    const lower = bones.find(b => b.name === 'Forearm_' + side)
+    return lower ? Math.atan2(Math.abs(lower.position[0]), -lower.position[1]) * 180 / Math.PI : 35
+  }
+  start('Idle', 72)
+  for (const [i, n] of [0, .65, 1, .28, 0].entries()) {
+    const t = i / 4
+    key('Hips', t, [0, 1.4 * n, 0], n * .005)
+    key('Chest', t, [-3 * n, 0, .6 * n])
+    for (const [s, sign] of sides) key(`UpperArm_${s}`, t, [-2 * n, 0, sign * n * 2])
+  }
+  for (const [i, n] of [0, 1, .45, 0].entries()) key('Spine', i / 3, [2 * n, -n * 2, 0])
+  for (const [i, n] of [0, .3, 1, -.4, .1, 0].entries()) key('Head', i / 5, [1.8 * n, 7 * n, -1.2 * n])
+  for (const fast of [false, true]) {
+    start(fast ? 'Run' : 'Walk', fast ? 18 : 32)
+    for (let i = 0; i <= 8; i++) {
+      const t = i / 8, phase = 2 * Math.PI * t, c = Math.cos(phase), a = Math.sin(phase)
+      key('Hips', t, [0, -7 * c, a * 2], fast ? .018 * Math.cos(phase * 2) - .015 : -.014 * c * c)
+      key('Spine', t, [fast ? 16 : 4, 13 * c, -a * 2])
+      key('Head', t, [fast ? -12 : -3, -6 * c, 0])
+      for (const [s, sign] of sides) {
+        const step = c * sign, lift = Math.max(0, -a * sign), bend = (fast ? 84 : 46) * lift + 5
+        const swing = -(fast ? 42 : 26) * step - 5 - lift * 12
+        key(`Thigh_${s}`, t, [swing, 0, -sign * 2])
+        key(`Shin_${s}`, t, [bend, 0, 0])
+        key(`Foot_${s}`, t, [-swing - bend + lift * 14, 0, 0])
+        key(`UpperArm_${s}`, t, [(fast ? 45 : 23) * step + 12, 0, -sign * (armAngle(s) - 12)])
+        key(`Forearm_${s}`, t, [fast ? -68 : -23 - lift * 13, 0, -sign * 5])
+      }
+    }
+  }
+  for (const name of ['Jump', 'Crouch', 'Aim', 'Shoot', 'Reload', 'Death']) {
+    start(name, name === 'Shoot' ? 12 : name === 'Death' ? 42 : 36)
+    for (let i = 0; i <= 6; i++) {
+      const t = i / 6, jump = name === 'Jump', fall = name === 'Death'
+      const squat = name === 'Crouch' ? [0, .45, 1, 1, 1, .45, 0][i] : jump ? [0, .62, .2, .4, .2, .62, 0][i] : 0
+      const air = jump ? [0, 0, .20, .27, .20, 0, 0][i] : 0
+      const drop = fall ? Math.pow(Math.min(1, t * 1.35), 1.7) : 0
+      const action = !fall && !jump && !squat && name !== 'Crouch'
+      const pulse = name === 'Shoot' ? [0, 1, .4, .15, .08, 0, 0][i] : 0
+      const fold = name === 'Reload' ? Math.sin(t * Math.PI) : 0
+      const sway = name === 'Aim' ? Math.sin(2 * Math.PI * t) : 0
+      key('Hips', t, [-drop * 88, 0, -drop * 5], air - squat * .142 - drop * .42 + .003 * sway, -.075 * squat - drop * .23)
+      key('Spine', t, [squat * 29 - pulse * 5 + fold * 13 + 1.5 * sway, action ? -11 + 2 * sway : 0, 0])
+      key('Head', t, [-squat * 22 + fold * 24 - drop * 9, action ? 11 : 0, 0])
+      for (const [s, sign] of sides) {
+        key(`Thigh_${s}`, t, [-58 * squat - drop * 7 + air * sign * 65, 0, sign * squat * 7])
+        key(`Shin_${s}`, t, [96 * squat + drop * 9, 0, 0])
+        key(`Foot_${s}`, t, [-38 * squat + air * 48 + drop * 20, 0, 0])
+        const reach = action ? -69 - pulse * 11 + fold * (sign === 1 ? 45 : 15) : -squat * 42 - air * 320
+        key(`UpperArm_${s}`, t, [reach, action ? -sign * 9 : 0, -sign * (armAngle(s) - 11 - drop * 31)])
+        key(`Forearm_${s}`, t, [action ? -21 - fold * 35 : -12 - squat * 19, 0, -sign * 7])
+      }
+    }
+  }
+  return list
+}

@@ -1,0 +1,90 @@
+import { useEffect, useRef, useState } from 'react'
+import { Bone, Box, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Eye, EyeOff, FilePlus2, ListTree,
+  Plus, Search, Triangle, WandSparkles, Waypoints, X, Play, Pause, Music2, Clapperboard, Pencil, FileUp } from 'lucide-react'
+import type { Studio } from '../useStudio'
+import { FPS } from '../studio/rig'
+import { IconButton } from './Controls'
+
+export function Hierarchy({ s }: { s: Studio }) {
+  const [query, search] = useState('')
+  const [fold, setFold] = useState(new Set<number>())
+  const [clips, setClips] = useState(true)
+  const { project: p } = s
+  const flip = (id: number) => {
+    const next = new Set(fold)
+    if (!next.delete(id)) next.add(id)
+    setFold(next)
+  }
+  const children = new Map<number, number[]>()
+  p.bones.forEach((b,i) => {
+    const list = children.get(b.parent) ?? []
+    list.push(i); children.set(b.parent,list)
+  })
+  const rows: { id: number; depth: number }[] = []
+  function walk(parent: number, depth: number) {
+    for (const id of children.get(parent) ?? []) {
+      if (!query || p.bones[id].name.toLowerCase().includes(query.toLowerCase())) rows.push({ id, depth: query ? 0 : depth })
+      if (query || !fold.has(id)) walk(id, depth + 1)
+    }
+  }
+  walk(-1,0)
+  const arrow = (id: number) => <IconButton icon={fold.has(id) ? ChevronRight : ChevronDown} label={`${fold.has(id) ? 'Expand' : 'Collapse'} ${p.bones[id]?.name ?? (id === -1 ? 'armature' : 'model')}`} size={14} onClick={() => flip(id)} />
+  const eye = (what: 'mesh' | 'skeleton') => <IconButton icon={s.display[what] ? Eye : EyeOff} size={15} label={`${s.display[what] ? 'Hide' : 'Show'} ${what}`} onClick={() => s.toggleDisplay(what)} />
+  const showMotions = s.mode === 'Animate' && clips
+  const panel = useRef<HTMLElement>(null)
+  useEffect(() => {
+    panel.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
+  }, [s.selected, s.clipIndex, showMotions, s.drawer])
+  return <aside ref={panel} inert={!!s.fitBones} className={`left-panel panel ${s.drawer === 'left' ? 'open' : ''}`} aria-label="Scene panel">
+    {s.mode === 'Animate' && <div className="panel-tabs"><button className={clips ? 'chosen' : ''} onClick={() => setClips(true)}>Clips</button>
+      <button className={!clips ? 'chosen' : ''} onClick={() => setClips(false)}>Hierarchy</button></div>}
+    <div className="panel-head">
+      {showMotions ? <><Clapperboard size={16} /> Motion library <span className="grow" />
+        <IconButton icon={Plus} label="New animation clip" onClick={s.addClip} /></> : <>
+        <ListTree size={17} /> Hierarchy <span className="grow" />
+        <IconButton icon={fold.size ? ChevronsUpDown : ChevronsDownUp} label={fold.size ? 'Expand all' : 'Collapse all'}
+          onClick={() => setFold(fold.size ? new Set() : new Set(children.keys()))} />
+        <IconButton icon={Plus} size={17} label="Add bone" onClick={() => s.open('add')} />
+      </>}
+      <IconButton className="drawer-only" icon={X} label="Close hierarchy" onClick={() => s.setDrawer(null)} />
+    </div>
+    {showMotions ? <>
+      <div className="clip-list scroll">
+        {p.clips.map((c,i) => <div key={i} className={`clip-item ${i === s.clipIndex ? 'selected' : ''}`}>
+          <button title={c.name} onClick={() => s.selectClip(i)}><Music2 size={15} /><span>{c.name}</span><small>{(c.frames / FPS).toFixed(2)} s</small></button>
+          {i === s.clipIndex && <><IconButton icon={Pencil} size={13} label="Clip settings" onClick={() => s.open('clip')} />
+            <IconButton icon={s.playing ? Pause : Play} size={14} label={s.playing ? 'Pause motion' : 'Play motion'} onClick={s.togglePlay} /></>}
+        </div>)}
+        {!p.clips.length && <div className="empty">Choose a motion set, import an animated file, or create your own clip.</div>}
+      </div>
+      <div className="panel-bottom"><button className="button wide" onClick={s.addClip}><FilePlus2 size={16}/> New clip</button>
+        <button className="button accent-outline wide" onClick={() => s.open('motion')}><FileUp size={16}/> Add motions</button></div>
+    </> : <>
+      <label className="search"><Search size={15} /><input id="bone-search" type="text" placeholder="Search bones..." value={query}
+        onChange={e => search(e.target.value)} aria-label="Search bones" />
+        {query ? <IconButton icon={X} label="Clear search" size={13} onClick={() => search('')} /> : <kbd>/</kbd>}
+      </label>
+      <div className="tree scroll">
+        {!query && <div className="tree-row root-row">{arrow(-2)}<Box size={16} /><button className="tree-name" onClick={() => flip(-2)}>{p.name}</button></div>}
+        {(!fold.has(-2) || query) && <>
+          {!query && <>
+            <div className="tree-row group-row mesh-row"><span className="arrow-space" /><Triangle size={14} />
+              <button className="tree-name" onClick={() => s.toggleDisplay('mesh')}>Mesh</button>{eye('mesh')}</div>
+            <div className="tree-row group-row rig-row">{arrow(-1)}<Waypoints size={16} />
+              <button className="tree-name" onClick={() => flip(-1)}>Armature</button><span className="count">{p.bones.length}</span>{eye('skeleton')}</div>
+          </>}
+          {(!fold.has(-1) || query) && rows.map(({id,depth}) => <div key={id} className={`tree-row bone-row ${id === s.selected ? 'selected' : ''}`}>
+            <span className="tree-guides" style={{ width: query ? 0 : Math.min(6,depth + 1) * 11 }} />
+            {children.has(id) && !query ? arrow(id) : <span className="arrow-space" />}
+            <button title={p.bones[id].name} className="tree-name" aria-pressed={s.selected === id} onClick={() => s.select(id)}>
+              <Bone size={14} /><span>{p.bones[id].name}</span></button>
+            {s.selected === id && <i className="selected-dot" />}
+          </div>)}
+        </>}
+        {query && !rows.length && <div className="empty">No matching bones.</div>}
+        {!p.bones.length && !query && <div className="empty">No bones yet. Fit a humanoid template or use + to start a custom rig.</div>}
+      </div>
+      <div className="panel-bottom"><button className="button wide accent-outline" onClick={() => s.open('fit')}><WandSparkles size={16}/> Auto-rig</button></div>
+    </>}
+  </aside>
+}

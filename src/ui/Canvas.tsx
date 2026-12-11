@@ -1,0 +1,63 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Box, ChevronUp, CircleHelp, Cuboid, Expand, Grid2X2, ListTree, Maximize, Minimize, Minus, MousePointer2,
+  Move, Plus, Rotate3D, Scan, Scaling, SlidersHorizontal, Triangle, Redo2, Undo2 } from 'lucide-react'
+import type { Studio } from '../useStudio'
+import { Viewport } from '../view/Viewport'
+import type { ViewName } from '../view/overlay'
+import { IconButton, Menu } from './Controls'
+
+const tools = [ ['select', MousePointer2, 'Select (Q)'], ['translate', Move, 'Move (W)'], ['rotate', Rotate3D, 'Rotate (E)'], ['scale', Scaling, 'Scale (R)'] ] as const
+const views: ViewName[] = ['Perspective','Front','Back','Left','Right','Top','Bottom']
+export function Canvas({ s }: { s: Studio }) {
+  const canvas = useRef<HTMLCanvasElement>(null), overlay = useRef<HTMLCanvasElement>(null)
+  const viewport = useRef<Viewport | null>(null)
+  const [view, setView] = useState<ViewName>('Perspective')
+  const [failed, setFailed] = useState(false)
+  const [large, setLarge] = useState(false)
+  useLayoutEffect(() => {
+    try { viewport.current = new Viewport(canvas.current!, overlay.current!, setView) }
+    catch (e) { console.error(e); setFailed(true) }
+    return () => { viewport.current?.dispose() }
+  }, [])
+  useLayoutEffect(() => { viewport.current?.sync(s) })
+  useEffect(() => { if (s.drawer || s.dialog) setLarge(false) }, [s.drawer, s.dialog])
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).matches('input,select,textarea') || s.dialog || e.ctrlKey || e.metaKey) return
+      if (e.key.toLowerCase() === 'f') viewport.current?.frame('Perspective')
+      if (e.key === 'Escape') setLarge(false)
+    }
+    window.addEventListener('keydown', keys)
+    return () => window.removeEventListener('keydown', keys)
+  }, [s.dialog])
+  return <main className={`viewport ${large ? 'large' : ''}`} aria-label="3D character viewport">
+    <canvas ref={canvas} className="render-canvas" aria-label="Interactive character" />
+    <canvas ref={overlay} className="overlay-canvas" aria-hidden />
+    {failed && <div className="gl-error">WebGL 2 is unavailable. Enable hardware acceleration or try another browser.</div>}
+    <Menu label="Camera view" className="view-menu" options={views.map(name => ({ name, active: name === view, action: () => viewport.current?.frame(name) }))}>
+      <Box size={15} />{view}</Menu>
+    <div className="tool-strip float-panel">
+      {s.mode !== 'Weights' && tools.map(([name,Icon,label]) => <IconButton key={name} size={18} icon={Icon} label={label}
+        disabled={!s.bone} active={s.tool === name} onClick={() => s.selectTool(name)}/>)}
+      {s.mode !== 'Weights' && <hr />}
+      <IconButton icon={Scan} size={18} label="Frame character (F)" onClick={() => viewport.current?.frame('Perspective')} />
+      <IconButton icon={large ? Minimize : Maximize} size={16} label={large ? 'Exit full view' : 'Maximize viewport'} onClick={() => setLarge(!large)} />
+    </div>
+    <div className="float-panel shading">
+      <IconButton icon={Cuboid} size={16} active={!s.display.wireframe} label="Solid shading" onClick={() => { if (s.display.wireframe) s.toggleDisplay('wireframe') }} />
+      <IconButton icon={Triangle} size={16} active={s.display.wireframe} disabled={s.mode === 'Weights'} label="Wireframe shading" onClick={() => { if (!s.display.wireframe) s.toggleDisplay('wireframe') }} />
+      <span className="divider" />
+      <IconButton icon={Grid2X2} size={16} active={s.display.grid} label="Toggle floor grid (G)" onClick={() => s.toggleDisplay('grid')} />
+    </div>
+    <div className="zoom float-panel"><IconButton label="Zoom out" icon={Minus} onClick={() => viewport.current?.zoom(false)} />
+      <IconButton label="Zoom in" icon={Plus} onClick={() => viewport.current?.zoom(true)} /></div>
+    <div className="drawer-tools float-panel">
+      <IconButton icon={ListTree} label="Open hierarchy" onClick={() => s.setDrawer('left')} />
+      <IconButton icon={SlidersHorizontal} label="Open inspector" onClick={() => s.setDrawer('right')} />
+      <IconButton icon={Undo2} label="Undo" disabled={!s.canUndo} onClick={() => s.undo()} />
+      <IconButton icon={Redo2} label="Redo" disabled={!s.canRedo} onClick={() => s.undo(true)} />
+      <IconButton icon={CircleHelp} label="Help" onClick={() => s.open('help')} />
+    </div>
+    {large && <button className="exit-large button" onClick={() => setLarge(false)}><Expand size={15}/> Exit full view <ChevronUp size={14}/></button>}
+  </main>
+}
