@@ -16,7 +16,7 @@ import type { PoseEdits } from './studio/pose'
 import { characterHeight, gripBounds, holdPose, placeProp, remount } from './studio/grip'
 import { autoWeights, analyze } from './studio/worker'
 import type { Topology } from './studio/skin'
-import { copySkin, fallbackBone, setInfluence } from './studio/skin'
+import { copySkin, fallbackBone, protectTorsoWeights, setInfluence } from './studio/skin'
 import { disposeParts } from './studio/scene'
 import type { Input } from './studio/import'
 import type { Format, Include } from './studio/export'
@@ -470,6 +470,7 @@ export function useStudio() {
     const bones = fitBones ?? project.bones
     return job('Calculating skin weights…', async () => {
       const skins = await autoWeights(project.parts, bones, !fitBones && preserve ? project.skins : undefined)
+      protectTorsoWeights(bones, project.parts, skins)
       const clips = fitBones ? motionLibrary(bones, bounds(project.parts).getSize(new Vector3()).y) : project.clips
       let prop = project.prop
       if (fitBones && prop && prop.bone >= 0) {

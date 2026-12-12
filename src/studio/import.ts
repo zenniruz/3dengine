@@ -7,6 +7,7 @@ import { bounds, counts, delta, emptySkin, FPS, jointName, MAX_BONES, MAX_SAMPLE
 import type { ChainLink, Joint, Key, Motion, Part, PoseLayer, Project, Skin, Transform } from './rig'
 import { retarget, sample, sampleTrack } from './motion'
 import { localOf } from './scene'
+import { protectTorsoWeights } from './skin'
 
 const modelFile = /\.(glb|gltf|fbx|obj)$/i
 export interface Input { project: Project; notes: string[] }
@@ -249,6 +250,7 @@ export function convert(root: Object3D, clips: AnimationClip[], name: string, no
   if (meshes.some(m => m.geometry.attributes.joints_1)) notes.push('Only the first four influences per vertex will be used and normalized.')
   if (meshes.some(m => m.morphTargetInfluences?.length)) notes.push('Morph animation is not editable. Only bone clips will be imported.')
   const skins = bones.length && !motionOnly ? body.map(m => importWeights(m, nodes)) : []
+  if (skins.length) protectTorsoWeights(bones, parts, skins)
   const motions = readMotions(root, clips, nodes, bones, mount?.grip)
   if (clips.length && !motions.length) notes.push('No compatible bone tracks were found. Object animation is not included.')
   return { name, parts, bones, skins, clips: motions, prop }
@@ -368,7 +370,8 @@ function readMotions(root: Object3D, clips: AnimationClip[], nodes: Object3D[], 
     mixer.stopAllAction(); mixer.uncacheRoot(root); root.updateMatrixWorld(true)
     if (Object.keys(tracks).length || propKeys.length) {
       const name = uniqueName(clip.name.split('|').pop() || 'Motion', out.map(c => c.name))
-      const motion: Motion = { name, tracks, frames, poseMode: true }
+      const motion: Motion = { name, tracks, frames, poseMode: true,
+        ...(clip.userData.rigflowPropEnabled === false && { propEnabled: false }) }
       if (aligned) recoverPoses(motion, bones, clip.userData.rigflowPoses)
       if (propKeys.length) motion.propKeys = aligned ? recoverPropKeys(propKeys, clip.userData.rigflowPropKeys) : propKeys
       out.push(motion)

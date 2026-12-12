@@ -18,6 +18,8 @@ export interface Motion {
   // Absolute transforms in the prop socket's space, never joint indices.
   // A clip without prop keys falls back to the shared grip.
   propKeys?: Key[]
+  // Omit this shared rigid prop while previewing this clip; the prop remains selectable.
+  propEnabled?: boolean
   poseMode?: boolean
   layers?: Record<number, PoseLayer>
 }

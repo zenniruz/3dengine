@@ -126,7 +126,7 @@ export class Viewport {
     const reskin = changed || old.project.skins !== p.skins
     const prop = changed || old.project.prop !== p.prop
     const appearance = prop || reskin || old.mode !== state.mode || old.selected !== state.selected || old.display !== state.display
-      || !!old.previewBones !== !!state.previewBones || old.soloProp !== state.soloProp
+      || !!old.previewBones !== !!state.previewBones || old.soloProp !== state.soloProp || old.clipIndex !== state.clipIndex || old.clip?.propEnabled !== state.clip?.propEnabled
     const controls = prop || old.tool !== state.tool || old.selected !== state.selected || old.mode !== state.mode
       || old.playing !== state.playing || old.dialog !== state.dialog || old.linkPoint !== state.linkPoint || !!old.clip !== !!state.clip
       || old.editingProp !== state.editingProp || old.locked !== state.locked || old.display.prop !== state.display.prop
@@ -155,7 +155,7 @@ export class Viewport {
     else if (old?.chainPlan && !state.chainPlan && !newModel) this.autoFrame = false
     else if (!newModel && this.autoFrame && (motion || state.chainPlan)) this.frame()
     if (appearance) {
-      this.actor.socket.visible = state.display.prop && state.mode !== 'Weights' && !state.previewBones
+      this.actor.socket.visible = state.display.prop && state.mode !== 'Weights' && !state.previewBones && state.clip?.propEnabled !== false
       this.actor.propMeshes.forEach((m, i) => {
         m.layers.enable(propLayer)
         m.castShadow = m.receiveShadow = true

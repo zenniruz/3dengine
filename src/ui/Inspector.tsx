@@ -149,6 +149,8 @@ function PropInspector({ s }: { s: Studio }) {
           <button className="button accent-outline" aria-label="Connect prop" onClick={() => s.open('connect')}>
             <Link2 size={15}/>Connect</button>}
       </div>
+      {s.clip && <Toggle label="Show prop in this animation" value={s.clip.propEnabled !== false} disabled={s.playing}
+        change={() => s.updateClip({ ...s.clip, propEnabled: s.clip.propEnabled === false ? undefined : false })} />}
       <div className="grip-buttons">
         {s.clip ? <button className="button accent-outline" disabled={s.playing} onClick={() => s.key()} title="Insert prop key at the current frame (K)">
           <DiamondPlus size={15}/>Key prop</button> : <button className="button accent-outline" onClick={s.addClip}><Plus size={15}/>Create clip</button>}

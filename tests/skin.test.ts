@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { Box3, BufferGeometry, Float32BufferAttribute, Vector3 } from 'three'
 import { defaultFit, emptySkin, humanoid, origin } from '../src/studio/rig'
 import type { Joint, Skin } from '../src/studio/rig'
-import { bind, copySkin, fallbackBone, influence, segments, setInfluence, topology } from '../src/studio/skin'
+import { bind, copySkin, fallbackBone, influence, protectTorsoWeights, segments, setInfluence, topology } from '../src/studio/skin'
 import { dab } from '../src/view/paint'
 
 function valid(skin: Skin, count: number) {
@@ -82,4 +82,19 @@ test('brush mirrors to the paired joint and smooths from a snapshot', () => {
   dab(geometry, skin, bones, 1, new Vector3(1,0,0), .2, { mode: 'Subtract', strength: 1, radius: 40, mirror: false })
   assert.equal(influence(skin, 0, 1), 0)
   valid(skin, bones.length)
+})
+
+test('central torso influence is protected from shoulder weights without freezing arm vertices', () => {
+  const bones=humanoid(new Box3(new Vector3(-.5,0,-.2),new Vector3(.5,2,.2)),defaultFit)
+  const chest=bones.findIndex(b=>b.name==='Chest'), shoulder=bones.findIndex(b=>b.name==='Shoulder_L')
+  const geometry=new BufferGeometry()
+  geometry.setAttribute('position',new Float32BufferAttribute([0,1.4,0, .5,1.5,0],3))
+  const skin=emptySkin(2)
+  skin.joints.set([shoulder,chest,0,0,shoulder,chest,0,0])
+  skin.weights.set([.55,.45,0,0,.55,.45,0,0])
+  protectTorsoWeights(bones,[{name:'body',geometry,material:[]}],[skin])
+  assert.equal(influence(skin,0,shoulder),0)
+  assert.ok(influence(skin,0,chest)>.99)
+  assert.ok(influence(skin,1,shoulder)>.5)
+  assert.ok(Math.abs(skin.weights[0]+skin.weights[1]-1)<1e-6)
 })

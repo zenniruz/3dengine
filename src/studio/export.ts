@@ -32,6 +32,7 @@ export function toClip(bones: Joint[], clip: Motion, gripName?: string) {
     animation.userData.rigflowPoses = { version: 1, frames: clip.frames, enabled: !!clip.poseMode, layers }
   }
   if (gripName && clip.propKeys) animation.userData.rigflowPropKeys = clip.propKeys.map(k => k.frame)
+  if (clip.propEnabled === false) animation.userData.rigflowPropEnabled = false
   return animation
 }
 export async function exportFile(project: Project, format: Format, include: Include, index: number) {

@@ -1,6 +1,48 @@
 import { Vector3 } from 'three'
-import { emptySkin, limit, worldMatrices } from './rig'
-import type { Joint, Skin } from './rig'
+import { emptySkin, limit, role, worldMatrices } from './rig'
+import type { Joint, Part, Skin } from './rig'
+
+/** Keep the central torso anchored to spine/chest weights when auto-binding or
+ * importing soft weights. Nearby shoulder weights otherwise pull the sternum
+ * sideways as users pose a shoulder or raise an arm. Preserve the painted mask
+ * and distribute removed shoulder influence to the nearest torso joint. */
+export function protectTorsoWeights(bones: Joint[], parts: Part[], skins: Skin[]) {
+  const torso = bones.map((b,i) => ({ i, role: role(b.name).split('_')[0] }))
+    .filter(b => ['hips','spine','chest'].includes(b.role)).map(b => b.i)
+  const shoulders = bones.map((b,i) => ({ i, role: role(b.name).split('_')[0] }))
+    .filter(b => b.role === 'shoulder').map(b => b.i)
+  if (!torso.length || !shoulders.length) return
+  const points = worldMatrices(bones).map(m => new Vector3().setFromMatrixPosition(m))
+  const minY = Math.min(...torso.map(i=>points[i].y)), maxY = Math.max(...torso.map(i=>points[i].y))
+  const bodyHeight=Math.max(maxY-minY,...parts.map(p=>{p.geometry.computeBoundingBox();return p.geometry.boundingBox?.getSize(new Vector3()).y??0}))
+  const centerX=torso.reduce((sum,i)=>sum+points[i].x,0)/torso.length
+  const centerY=(minY+maxY)/2, radiusY=(maxY-minY)*.65, radiusX=bodyHeight*.2
+  if (!(radiusX > 0) || !(radiusY > 0)) return
+  for (const [p, skin] of skins.entries()) {
+    const attr=parts[p]?.geometry.getAttribute('position')
+    if (!attr) continue
+    const v=new Vector3()
+    for(let n=0;n<attr.count;n++) {
+      if(skin.painted[n]) continue
+      v.fromBufferAttribute(attr,n)
+      if(Math.abs(v.x-centerX)>radiusX || Math.abs(v.y-centerY)>radiusY) continue
+      const offset=n*4, row: [number,number][]=[]
+      let shoulderWeight=0
+      for(let k=0;k<4;k++) {
+        const id=skin.joints[offset+k], w=skin.weights[offset+k]
+        if(w>0 && shoulders.includes(id)) shoulderWeight+=w
+        else if(w>0) row.push([id,w])
+      }
+      if(shoulderWeight<1e-5) continue
+      let recipient=torso[0], distance=Infinity
+      for(const id of torso) { const d=points[id].distanceToSquared(v); if(d<distance){distance=d;recipient=id} }
+      const existing=row.find(x=>x[0]===recipient)
+      if(existing) existing[1]+=shoulderWeight; else row.push([recipient,shoulderWeight])
+      row.sort((a,b)=>b[1]-a[1]); const total=row.reduce((sum,r)=>sum+r[1],0)
+      for(let k=0;k<4;k++){skin.joints[offset+k]=row[k]?.[0]??0;skin.weights[offset+k]=row[k]?row[k][1]/total:0}
+    }
+  }
+}
 
 export function copySkin(skin: Skin) {
   return { joints: skin.joints.slice(), weights: skin.weights.slice(), painted: skin.painted.slice() }
