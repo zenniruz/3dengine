@@ -5,7 +5,8 @@ export type Point = [number, number, number]
 export type Rotation = [number, number, number, number]
 export interface Transform { position: Point; rotation: Rotation; scale: Point }
 // Joint indices also index the bind matrices and skin buffers. Tree order is independent.
-export interface Joint extends Transform { name: string; parent: number }
+export interface ChainLink { kind: 'Tail' | 'Cape'; group: number; strand: number; link: number }
+export interface Joint extends Transform { name: string; parent: number; chain?: ChainLink }
 export interface Key extends Transform { frame: number }
 // A manual pose can take over just the rotations on an animated limb. Its
 // original keys remain available to sample untouched channels and to restore.
@@ -14,6 +15,9 @@ export interface Motion {
   name: string
   frames: number
   tracks: Record<number, Key[]>
+  // Absolute transforms in the prop socket's space, never joint indices.
+  // A clip without prop keys falls back to the shared grip.
+  propKeys?: Key[]
   poseMode?: boolean
   layers?: Record<number, PoseLayer>
 }
@@ -24,7 +28,7 @@ export interface Skin { joints: Uint16Array; weights: Float32Array; painted: Uin
 export interface HeldProp {
   name: string
   parts: Part[]
-  bone: number
+  bone: number // -1 for a free-standing scene object
   socket: Transform
   grip: Transform
 }
@@ -63,7 +67,7 @@ export function rotation([x, y, z]: Point): Rotation {
   return new Quaternion().setFromEuler(new Euler(x * k, y * k, z * k)).toArray()
 }
 
-// Keys are offsets from the editable rest transform, not absolute node transforms.
+// Bone keys are offsets from the editable rest transform, not absolute node transforms.
 export function applyDelta(rest: Transform, key: Transform): Transform {
   return {
     position: vec(rest.position).add(vec(key.position)).toArray(),

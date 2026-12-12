@@ -39,7 +39,8 @@ export function disposeParts(parts: Part[], keep: Part[] = []) {
   for (const image of new Set([...released].map(t => t.image))) {
     if (!images.has(image) && typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) image.close()
   }
-  parts.forEach(p => p.geometry.dispose())
+  const geometries = new Set(keep.map(p => p.geometry))
+  for (const part of parts) if (!geometries.has(part.geometry)) part.geometry.dispose()
 }
 
 /** Use the same bind-space representation in the renderer and clean export scene.
@@ -49,6 +50,7 @@ export function assemble(project: Project) {
   const bones = project.bones.map(b => {
     const bone = new Bone()
     bone.name = b.name; setLocal(bone, b)
+    if (b.chain) bone.userData.rigflowChain = { version: 1, ...b.chain }
     return bone
   })
   project.bones.forEach(({ parent }, i) => (bones[parent] ?? root).add(bones[i]))
@@ -90,7 +92,7 @@ export function assemble(project: Project) {
       }
     }
     if (!prop) return
-    const bone = bones[prop.bone]
+    const bone = prop.bone < 0 ? root : bones[prop.bone]
     if (socket.parent !== bone) bone.add(socket)
     setLocal(socket, prop.socket); setLocal(grip, prop.grip)
   }

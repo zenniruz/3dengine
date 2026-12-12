@@ -49,7 +49,10 @@ function App() {
           if (e.shiftKey && s.mode === 'Rig') s.extend()
           else s.selectTool('rotate')
         }
-        if (k === '.' && s.mode === 'Rig') s.focusJoint()
+        if (k === '.') {
+          if (s.editingProp) s.focusPropView()
+          else s.focusJoint()
+        }
         if (k === 'r') s.selectTool('scale')
       }
     }
@@ -72,8 +75,8 @@ function App() {
     <Timeline s={s} />
     <Footer s={s} />
     <Dialogs key={s.dialog} s={s} />
-    {s.notice && !s.busy && (!s.dialog || s.dialog === 'fit') && <div role="status" className="toast">{s.notice}</div>}
-    {s.busy && (!s.dialog || s.dialog === 'fit') && <div className="busy"><LoaderCircle size={22}/>{s.busy}</div>}
+    {s.notice && !s.busy && (!s.dialog || s.previewBones) && <div role="status" className="toast">{s.notice}</div>}
+    {s.busy && (!s.dialog || s.previewBones) && <div className="busy"><LoaderCircle size={22}/>{s.busy}</div>}
     {dropping && <div className="dropping"><UploadCloud size={28}/> Drop a character to import</div>}
   </div>
 }

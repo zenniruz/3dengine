@@ -149,7 +149,7 @@ footer button:hover { color: white; }
 .clip-item.selected small { display: none; }
 
 /* 3D viewport */
-.viewport { position: relative; background: radial-gradient(ellipse at 50% 41%, #464b55 0%, #363b44 42%, #282c33 80%, #22252b 100%); isolation: isolate; overflow: hidden; }
+.viewport { container-type: inline-size; position: relative; background: radial-gradient(ellipse at 50% 41%, #464b55 0%, #363b44 42%, #282c33 80%, #22252b 100%); isolation: isolate; overflow: hidden; }
 .viewport.large { position: fixed; inset: 0; z-index: 30; }
 .render-canvas, .overlay-canvas { width: 100%; height: 100%; position: absolute; inset: 0; touch-action: none; }
 .overlay-canvas { pointer-events: none; }
@@ -162,6 +162,15 @@ footer button:hover { color: white; }
 .float-panel hr { height: 1px; background-color: #393d46; width: 23px; border: 0; margin: 3px 0; }
 .float-panel .icon-button { width: 32px; height: 32px; color: #c1c6d2; }
 .float-panel .icon-button:hover:enabled { background-color: #353943; }
+.prop-chip { left: 166px; top: 16px; max-width: min(216px, calc(100% - 282px)); padding: 3px; font-size: 12px; }
+.prop-chip .select-prop, .prop-chip .solo-prop { height: 25px; padding: 0 7px; border-radius: 5px; }
+.prop-chip .select-prop span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prop-chip .solo-prop { flex-shrink: 0; font-size: 11px; }
+.prop-chip button:hover, .prop-chip [aria-pressed=true] { background: var(--low); color: var(--orange); }
+.prop-chip .icon-button { width: 25px; height: 25px; }
+@container (max-width: 440px) {
+  .prop-chip { left: 11px; top: auto; bottom: 56px; max-width: 196px; }
+}
 .tool-strip { flex-direction: column; left: 16px; top: 66px; gap: 4px; }
 .tool-strip button.active, .tool-strip button.active:hover:enabled { color: #1d1715; background-color: var(--accent); }
 .tool-strip button:first-child.active svg { fill: #241b13; }
@@ -178,7 +187,9 @@ footer button:hover { color: white; }
 .edit-tabs { flex: none; }
 .edit-tabs button { height: 36px; color: var(--label); }
 .edit-tabs button:hover { color: var(--orange); background: var(--raised); }
-.attachment { padding: 10px 17px; border-bottom: 1px solid var(--line); }
+.attachment { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); padding: 10px 17px; border-bottom: 1px solid var(--line); }
+.attachment .muted { font-size: 11.5px; line-height: 1.4; }
+.attachment .grip-buttons .button { height: 29px; }
 .grip-actions { display: grid; gap: 10px; padding: 12px 17px; border-bottom: 1px solid var(--line); }
 .rig-buttons, .grip-buttons { display: flex; gap: 6px; }
 .rig-buttons .button, .grip-buttons .button { flex: auto; padding: 0 7px; font-size: 12px; }
@@ -275,7 +286,7 @@ footer button:hover { color: white; }
 .track-label > button:first-child { flex: 1; justify-content: flex-start; height: 100%; }
 .track-label span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .track-label svg { color: var(--sub); }
-.track-label .pose-layer { color: var(--orange); }
+.track-label .pose-layer, .track-label .prop-icon { color: var(--orange); }
 .track-add { height: 100%; padding: 0 3px; }
 .track-add:hover svg { color: var(--accent); }
 .track.selected, .track.selected .track-label { background: #382b253f; color: var(--orange); }
@@ -352,6 +363,13 @@ h3 { font-size: 14px; }
 .fit-content p { font-size: 12px; margin: 8px 0 14px; }
 .fit-content .range { margin: 18px 0; }
 .fit-dialog .panel-head > svg { color: var(--orange); }
+.chain-options .inline-field { margin-bottom: 8px; }
+.chain-options p:first-child { margin-top: 0; }
+.chain-options .range { margin: 12px 0; }
+.arc-edit { gap: 3px; }
+.arc-edit small { color: var(--sub); }
+.arc-edit .number { text-align: center; }
+.arc-edit .icon-button { width: 26px; }
 
 @media (min-height: 930px) and (min-width: 1101px) {
   .tree-row { height: 33px; font-size: 13px; }
@@ -379,6 +397,14 @@ h3 { font-size: 14px; }
   .tree-row, .track { height: 24px; }
   .section-head { height: 32px; }
   .axis { height: 26px; }
+}
+@media (max-height: 720px) and (min-width: 841px) {
+  .inspector:has(.attachment) .joint-title { padding-block: 5px; }
+  .attachment { padding-block: 7px; gap: 6px; }
+  .attachment .muted { font-size: 11px; line-height: 1.35; }
+  .inspector:has(.attachment) .section-head { height: 29px; }
+  .inspector:has(.attachment) .label-row { margin-bottom: 3px; height: 16px; }
+  .prop-tools button { height: 24px; }
 }
 @media (max-width: 1260px) {
   .bone-row { padding-left: 14px; gap: 3px; }

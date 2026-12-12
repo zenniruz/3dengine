@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { Vector3 } from 'three'
 import { atlas } from './studio/atlas'
-import { editRest, extendBone, insertBone, removeBone, resizedBone } from './studio/edit'
+import { editRest, extendBone, insertBone, removeBone, replaceProp, resizedBone } from './studio/edit'
 import { addFingerChains } from './studio/fingers'
 import type { FingerOptions } from './studio/fingers'
+import { addChains, chainDefaults, planChains } from './studio/chains'
+import type { ChainKind } from './studio/chains'
+import { arcControls, chainGroup, chainRoot, reachChain, spreadPose } from './studio/chainPose'
 import { FPS, MAX_BONES, bounds, canParent, defaultFit, humanoid, initialFit, jointName, limit, mirrorIndex, reparent, role, uniqueName } from './studio/rig'
 import type { Brush, Display, Fit, Landmarks, Mode, Motion, Part, Point, Project, Skin, Tool, Transform } from './studio/rig'
-import { emptyMotion, fitStudioHold, holdCurve, keyPose, motionLibrary, poseAt, restoreTracks, retarget, setKey, shiftKey } from './studio/motion'
+import { emptyMotion, fitStudioHold, gripAt, holdCurve, keyPose, motionLibrary, poseAt, restoreTracks, retarget, setKey, setPropKey, shiftKey, shiftPropKey } from './studio/motion'
 import { editPose, limb, movePose } from './studio/pose'
 import type { PoseEdits } from './studio/pose'
-import { characterHeight, defaultHand, fitProp, holdPose, propSocket } from './studio/grip'
+import { characterHeight, defaultHand, fitProp, holdPose, propSocket, remount } from './studio/grip'
 import { autoWeights, analyze } from './studio/worker'
 import type { Topology } from './studio/skin'
 import { copySkin, fallbackBone, setInfluence } from './studio/skin'
@@ -18,7 +21,8 @@ import type { Input } from './studio/import'
 import type { Format, Include } from './studio/export'
 
 export type ImportKind = 'import' | 'motion' | 'prop'
-export type Dialog = ImportKind | 'review' | 'export' | 'add' | 'fingers' | 'rename' | 'remove' | 'fit' | 'bind' | 'help' | 'reset' | 'clip' | 'newClip' | 'discard' | 'hold' | null
+export type Dialog = ImportKind | 'review' | 'export' | 'add' | 'fingers' | 'chains' | 'rename' | 'remove' | 'fit' | 'bind' | 'help' | 'reset' | 'clip' | 'newClip' | 'discard' | 'hold' | null
+export type Channel = number | 'prop'
 export type Pick = { part: number; vertex: number }
 // History shares unchanged geometry, motion tracks and skin arrays. Full-mesh
 // paint snapshots are the expensive part, especially on large imported models.
@@ -52,6 +56,7 @@ export function useStudio() {
   const [activeTool, setTool] = useState<Tool>('select')
   const [lockLengths, setLockLengths] = useState(true)
   const [focusProp, setFocusProp] = useState(false)
+  const [isolated, setIsolated] = useState(false)
   const [selected, setSelected] = useState(0)
   const [clipIndex, changeClip] = useState(0)
   const [frame, moveFrame] = useState(0)
@@ -64,6 +69,8 @@ export function useStudio() {
   const [mirror, setMirror] = useState(false)
   const [keepChildren, setKeepChildren] = useState(false)
   const [fit, setFit] = useState<Fit>(defaultFit)
+  const [chainOptions, setChainOptions] = useState(() => chainDefaults(project, 0, 'Tail'))
+  const [linkChains, setLinkChains] = useState(true)
   const [pins, setPins] = useState<Landmarks>(new Map())
   const [pairPins, setPairPins] = useState(true)
   const [dialog, showDialog] = useState<Dialog>(null)
@@ -71,20 +78,27 @@ export function useStudio() {
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
   const [resetCamera, setResetCamera] = useState(0)
-  const [focus, setFocus] = useState<{ id: number; top?: boolean } | null>(null)
+  const [focus, setFocus] = useState<{ id: Channel; top?: boolean } | null>(null)
   const [drawer, setDrawer] = useState<'left' | 'right' | null>(null)
   const [compactTimeline, setCompactTimeline] = useState(false)
   const past = useRef<Project[]>([]), future = useRef<Project[]>([])
   const timer = useRef<number>(0)
   const changed = useRef(false)
   const editingProp = mode === 'Animate' && !!project.prop && focusProp
+  const soloProp = editingProp && isolated && display.prop && !playing
   const locked = mode === 'Animate' && !editingProp && lockLengths
-  const tool = locked && activeTool === 'scale' ? 'select' : activeTool
+  const pinned = locked && chainRoot(project.bones, selected)
+  const tool = (locked && activeTool === 'scale') || (pinned && activeTool === 'translate') ? 'select' : activeTool
   const clip = project.clips[clipIndex]
   const bone = project.bones[selected]
   const pose = mode === 'Animate' && clip ? poseAt(project.bones, clip, frame) : project.bones
+  const grip = project.prop && gripAt(project.prop, mode === 'Animate' ? clip : undefined, frame)
   const reflected = mirror && bone ? mirrorIndex(project.bones, selected) : -1
   const fitBones = dialog === 'fit' ? humanoid(bounds(project.parts), fit, pins) : null
+  const chainPlan = dialog === 'chains' ? planChains(project, chainOptions) : null
+  const previewBones = fitBones ?? chainPlan?.bones
+  const group = locked && linkChains ? chainGroup(project.bones, selected) : []
+  const arc = group.length ? arcControls(project.bones, pose, group, selected) : null
 
   function notify(text: string) {
     setNotice(text); window.clearTimeout(timer.current)
@@ -104,12 +118,28 @@ export function useStudio() {
   }, [project])
   function select(id: number) {
     setSelected(id)
-    if (focusProp) { setFocusProp(false); setTool('select') }
+    if (focusProp) { setFocusProp(false); setIsolated(false); setTool('select') }
+  }
+  function editProp() {
+    play(false); setMode('Animate'); setFocusProp(true)
+    if (!editingProp || tool === 'select') setTool('translate')
+    setDisplay(d => d.prop ? d : { ...d, prop: true })
+    if (drawer === 'left') setDrawer(null)
   }
   function selectProp() {
-    if (!project.prop) { open('prop'); return }
-    play(false); setMode('Animate'); setFocusProp(true); setTool('select')
-    if (drawer === 'left') setDrawer(null)
+    if (project.prop) editProp()
+    else open('prop')
+  }
+  function focusPropView() {
+    selectProp(); setFocus({ id: 'prop' }); setDrawer(null)
+  }
+  function toggleSolo() {
+    if (!soloProp) focusPropView()
+    setIsolated(!soloProp)
+  }
+  function selectChannel(id: Channel) {
+    if (id === 'prop') selectProp()
+    else select(id)
   }
   function update(next: Project) {
     if (next === project) return
@@ -124,7 +154,9 @@ export function useStudio() {
     to.current.push(project); play(false); setProject(next); setPicked(null); changed.current = true
     setSelected(Math.min(Math.max(0, selected), next.bones.length - 1))
     if (!!project.prop !== !!next.prop) {
-      setFocusProp(mode === 'Animate' && !!next.prop); setTool('select')
+      setIsolated(false)
+      setFocusProp(mode === 'Animate' && !!next.prop); setTool(next.prop && mode === 'Animate' ? 'translate' : 'select')
+      if (next.prop) setDisplay(d => ({ ...d, prop: true }))
     }
     const c = Math.max(0, Math.min(clipIndex, next.clips.length - 1))
     changeClip(c); moveFrame(Math.min(frame, next.clips[c]?.frames ?? 0))
@@ -134,12 +166,12 @@ export function useStudio() {
     past.current = []; future.current = []; changed.current = false
     setProject(next); select(next.bones.length ? 0 : -1); changeClip(0); moveFrame(0); play(false)
     setMode('Rig'); setTool('select'); setPicked(null); setDisplay(initialDisplay)
-    setMirror(false); setKeepChildren(false); setLockLengths(true)
+    setMirror(false); setKeepChildren(false); setLockLengths(true); setLinkChains(true)
     showDialog(null); setReview(null); setDrawer(null); setResetCamera(n => n + 1)
   }
   function open(value: Dialog) {
     if (value === 'prop' && !bone) { notify('Add a bone before attaching a prop.'); return }
-    if ((value === 'add' || value === 'fingers') && project.bones.length >= MAX_BONES) { notify(`Limit: ${MAX_BONES} bones.`); return }
+    if ((value === 'add' || value === 'fingers' || value === 'chains') && project.bones.length >= MAX_BONES) { notify(`Limit: ${MAX_BONES} bones.`); return }
     if (value === 'fit') {
       try { setFit(initialFit(project.parts)) }
       catch (e) { notify((e as Error).message); return }
@@ -150,13 +182,15 @@ export function useStudio() {
   }
   function switchMode(next: Mode) {
     if (next !== 'Rig' && !bone) { notify('Add a bone or use Auto-rig first.'); return }
-    play(false); setMode(next); setTool('select'); setFocusProp(false); setDrawer(null)
+    play(false); setMode(next); setTool('select'); setFocusProp(false); setIsolated(false); setDrawer(null)
     if (next === 'Weights') setDisplay(d => ({ ...d, mesh: true, wireframe: false }))
   }
   function toggleDisplay(name: keyof Display) {
+    if (name === 'mesh' || name === 'skeleton' || name === 'prop') setIsolated(false)
     setDisplay(d => ({ ...d, [name]: !d[name] }))
   }
   function selectTool(value: Tool) {
+    if (pinned && value === 'translate') { notify('The chain base stays fixed. Rotate it or drag a lower joint.'); return }
     if (locked && value === 'scale') { notify('Bone lengths are locked in Animate.'); return }
     play(false); setTool(value)
     if (editingProp) setDisplay(d => ({ ...d, prop: true }))
@@ -167,7 +201,8 @@ export function useStudio() {
   }
   function selectClip(index: number) {
     if (!project.clips[index]) return
-    play(false); setMode('Animate'); setTool('select'); changeClip(index); moveFrame(0)
+    play(false); setMode('Animate'); changeClip(index); moveFrame(0)
+    if (!editingProp) setTool('select')
   }
   function addClip() {
     if (!bone) { notify('A skeleton is needed for animation.'); return }
@@ -176,7 +211,8 @@ export function useStudio() {
   function createClip(name: string, frames: number) {
     const next = { ...emptyMotion(project.clips), name, frames }
     update({ ...project, clips: [...project.clips, next] })
-    changeClip(project.clips.length); moveFrame(0); switchMode('Animate'); open(null)
+    changeClip(project.clips.length); moveFrame(0); open(null)
+    if (!editingProp) switchMode('Animate')
   }
   function deleteClip() {
     const clips = project.clips.filter((_, i) => i !== clipIndex)
@@ -189,7 +225,8 @@ export function useStudio() {
   function togglePlay() {
     if (!clip) { notify('Create a clip or add motions from the library first.'); return }
     if (!playing && frame >= clip.frames) moveFrame(0)
-    setMode('Animate'); setTool('select'); play(!playing)
+    setMode('Animate'); play(!playing); setIsolated(false)
+    if (!editingProp) setTool('select')
   }
   useEffect(() => {
     if (!playing || !clip) return
@@ -204,6 +241,7 @@ export function useStudio() {
     return () => cancelAnimationFrame(id)
   }, [playing, clip, loop, speed])
   function poseGroup(id: number) {
+    if (locked && linkChains && project.bones[id].chain) return chainGroup(project.bones, id)
     const chain = locked ? limb(project.bones, id) : null
     const ids = chain ? [chain.upper, chain.bend, chain.end] : [id]
     if (mirror) for (const i of [...ids]) {
@@ -219,13 +257,24 @@ export function useStudio() {
   // Moving or deleting a hand/foot pose from its endpoint also acts on its
   // keyed IK parents, never on unrelated source keys sharing the same frame.
   function keyedGroup(id: number, at: number) {
-    if (!clip.layers?.[id]) return [id]
+    if (!clip.layers?.[id]) {
+      if (locked && linkChains && project.bones[id].chain && !clip.poseMode) {
+        return poseGroup(id).filter(i => clip.tracks[i]?.some(k => k.frame === at))
+      }
+      return [id]
+    }
     return poseGroup(id).filter(i => clip.layers?.[i] && clip.tracks[i].some(k => k.frame === at))
   }
-  function key(remove = false, track?: number) {
-    if (track === undefined && editingProp) return
-    const id = track ?? selected
-    if (!clip || !project.bones[id]) { notify('Choose a bone and a clip first.'); return }
+  function key(remove = false, track?: Channel) {
+    const id = track ?? (editingProp ? 'prop' : selected)
+    if (!clip) { notify('Choose a clip first.'); return }
+    if (id === 'prop') {
+      if (!project.prop || (remove && !clip.propKeys?.some(k => k.frame === frame))) return
+      editProp()
+      updateClip(setPropKey(clip, frame, remove ? undefined : gripAt(project.prop, clip, frame)))
+      return
+    }
+    if (!project.bones[id]) return
     setMode('Animate'); play(false)
     if (remove) {
       if (!clip.tracks[id]?.some(k => k.frame === frame)) return
@@ -237,16 +286,21 @@ export function useStudio() {
       updateClip(keyPose(clip, project.bones, frame, new Map(ids.map(i => [i, current[i]]))))
     }
   }
-  function moveKey(id: number, from: number, to: number) {
+  function moveKey(id: Channel, from: number, to: number) {
     if (!clip || from === to) return
-    updateClip(keyedGroup(id, from).reduce((c,i) => shiftKey(c, i, from, to), clip))
-    select(id); scrub(to)
+    updateClip(id === 'prop' ? shiftPropKey(clip, from, to)
+      : keyedGroup(id, from).reduce((c,i) => shiftKey(c, i, from, to), clip))
+    selectChannel(id); scrub(to)
   }
   function targetPose(id: number, target: Point) {
+    // Dragging a chain must not pivot the hips or chest at its attachment.
+    if (chainRoot(project.bones, id)) return new Map<number, Transform>()
+    if (linkChains && project.bones[id].chain) return reachChain(project.bones, pose, chainGroup(project.bones, id), id, target)
     return movePose(project.bones, pose, id, target, mirror, project.prop?.bone === id)
   }
   function localPose(local: Transform) {
-    return editPose(project.bones, pose, selected, local, mirror, locked)
+    const edits = editPose(project.bones, pose, selected, local, mirror && !group.length, locked)
+    return group.length ? spreadPose(project.bones, pose, group, edits) : edits
   }
   function commitPose(edits: PoseEdits, channel?: keyof Transform | 'all') {
     if (!clip) { notify('Create a clip first.'); return }
@@ -255,7 +309,8 @@ export function useStudio() {
   }
   function resetPose() {
     const edits: PoseEdits = new Map([[selected, bone]])
-    if (reflected >= 0) edits.set(reflected, project.bones[reflected])
+    if (group.length) for (const i of group) edits.set(i, project.bones[i])
+    else if (reflected >= 0) edits.set(reflected, project.bones[reflected])
     commitPose(edits, 'all')
   }
   function restPose(id: number, local: Transform) {
@@ -265,7 +320,11 @@ export function useStudio() {
     if (!bone) return
     if (!locked && local.scale.some(n => n < .001 || !Number.isFinite(n))) { notify('Scale must be positive.'); return }
     if (editingProp && project.prop) {
-      update({ ...project, prop: { ...project.prop, grip: local } })
+      // Start with a reusable fit. After the first prop key, editing in this
+      // clip auto-keys the object, not its parent or the shared grip.
+      if (clip?.propKeys?.length) updateClip(setPropKey(clip, frame, local))
+      else update({ ...project, prop: { ...project.prop, grip: local } })
+      if (!display.prop) setDisplay(d => ({ ...d, prop: true }))
     } else if (mode === 'Animate') {
       commitPose(localPose(local), channel)
     } else {
@@ -274,23 +333,21 @@ export function useStudio() {
   }
   function attachProp(name: string, parts: Part[], id: number) {
     const prop = fitProp(project, name, parts, id)
-    update({ ...project, prop }); setMode('Animate'); setFocusProp(true); setTool('select')
-    setDisplay(d => ({ ...d, prop: true }))
+    update(replaceProp(project, prop)); editProp(); setTool('translate'); setIsolated(false)
     // A model dropped on the main canvas can also be kept from Review.
     // Its parts now belong to the prop; closing must not dispose them.
     setReview(null); showDialog(null); setDrawer(null)
-    notify(`${name} attached to ${project.bones[id].name}.`)
+    notify(`${name} selected · W move · E rotate · R scale · K key prop`)
   }
   function changeHand(id: number) {
-    if (!project.prop) return
-    const socket = propSocket(project, id, project.prop.parts)
-    update({ ...project, prop: { ...project.prop, bone: id, socket } })
+    if (!project.prop || id === project.prop.bone) return
+    update({ ...project, prop: remount(project, pose, id) }); editProp()
   }
   function removeProp() {
-    update({ ...project, prop: undefined }); select(selected); setDisplay(d => ({ ...d, prop: true }))
+    update(replaceProp(project)); select(selected); setDisplay(d => ({ ...d, prop: true }))
   }
   function keyHold(wholeClip = false) {
-    if (!clip || !project.prop) return
+    if (!clip || !project.prop || !grip) return
     const { bones, parts, prop } = project, height = characterHeight(parts)
     const message = 'Attach to a hand on a rig with two arm chains ending in Hand_L and Hand_R or equivalent names.'
     if (wholeClip) return job('Fitting hands…', async () => {
@@ -298,7 +355,7 @@ export function useStudio() {
       if (next === clip) throw new Error(message)
       updateClip(next); open(null); notify(`Hands fitted to ${prop.name} throughout ${clip.name}.`)
     })
-    const edits = holdPose(bones, pose, height, { ...holdCurve(clip.name, frame / clip.frames), prop })
+    const edits = holdPose(bones, pose, height, { ...holdCurve(clip.name, frame / clip.frames), prop: { ...prop, grip } })
     if (!edits.size) { notify(message); return }
     commitPose(edits); notify(`Hold pose keyed at frame ${frame}.`)
   }
@@ -319,8 +376,8 @@ export function useStudio() {
     if (mode !== 'Rig' || !bone || bone.parent < 0 || length <= 0) return
     transform(resizedBone(project.bones, selected, limit(length, .0001, 1e6)))
   }
-  function finishAdd(next: Project, tool: Tool) {
-    update(next); select(project.bones.length); setMode('Rig'); setTool(tool)
+  function finishAdd(next: Project, tool: Tool, id = project.bones.length) {
+    update(next); select(id); setMode('Rig'); setTool(tool)
     setPicked(null); setDisplay(d => ({ ...d, skeleton: true })); open(null)
   }
   function add(name: string, parent: number, length?: number) {
@@ -341,6 +398,18 @@ export function useStudio() {
       finishAdd(result.project, 'select')
       setFocus({ id: project.bones.length, top: result.top })
       notify(`${result.total} joints added. ${result.weighted ? 'Check Weights, then press F for the full rig.' : 'Paint or calculate weights to connect them to the mesh.'}`)
+    } catch (e) { notify((e as Error).message) }
+  }
+  function startChains(kind: ChainKind) {
+    if (!bone) return
+    setChainOptions(chainDefaults(project, selected, kind)); open('chains')
+  }
+  function createChains() {
+    try {
+      const result = addChains(project, chainOptions)
+      finishAdd(result.project, 'select', result.selected)
+      setLinkChains(true)
+      notify(`${chainOptions.kind} added. ${result.weighted ? 'In Animate, drag the tip or adjust Bend and Sway.' : 'Paint or bind weights to deform a mesh.'}`)
     } catch (e) { notify((e as Error).message) }
   }
   function remove() {
@@ -379,7 +448,7 @@ export function useStudio() {
       const skins = await autoWeights(project.parts, bones, !fitBones && preserve ? project.skins : undefined)
       const clips = fitBones ? motionLibrary(bones, bounds(project.parts).getSize(new Vector3()).y) : project.clips
       let prop = project.prop
-      if (fitBones && prop) {
+      if (fitBones && prop && prop.bone >= 0) {
         const hand = role(project.bones[prop.bone].name)
         const bone = bones.findIndex(b => role(b.name) === hand)
         prop = bone < 0 ? undefined : { ...prop, bone, socket: propSocket({ ...project, bones }, bone, prop.parts) }
@@ -434,10 +503,11 @@ export function useStudio() {
   return { project, update, mode, switchMode, tool, selectTool, selected, select, bone, pose, clip, clipIndex, selectClip,
     frame, playing, loop, setLoop, speed, setSpeed, togglePlay, scrub, key, moveKey, updateClip, addClip, createClip, deleteClip,
     display, toggleDisplay, brush, setBrush, picked, setPicked, mirror, setMirror, keepChildren, setKeepChildren,
+    previewBones, chainOptions, setChainOptions, chainPlan, startChains, createChains, linkChains, setLinkChains, arc, pinned,
     fit, setFit, fitBones, pins, pairPins, setPairPins, pinJoint, clearPins: () => setPins(new Map()),
     dialog, open, review, busy, notice, notify, resetCamera, drawer, setDrawer,
     focus, focusJoint, restPose, resizeBone, extend, fingers, compactTimeline, setCompactTimeline, undo, canUndo: !!past.current.length, canRedo: !!future.current.length,
-    editingProp, selectProp, attachProp, changeHand, removeProp, keyHold,
+    editingProp, grip, selectProp, focusPropView, soloProp, toggleSolo, selectChannel, attachProp, changeHand, removeProp, keyHold,
     locked, toggleLock: () => { setLockLengths(!lockLengths); setTool('select') },
     restoreMotion, canRestore: !!restoreIds.length, targetPose, localPose, commitPose, resetPose, transform, parent, renameBone, add, remove, paint, changeWeight, bindRig, loadLibrary, read, acceptImport, save,
     unsaved: changed.current, reset: () => replace(atlas()),

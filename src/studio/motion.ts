@@ -22,6 +22,18 @@ export function sample(keys: Key[] | undefined, frame: number): Transform {
     scale: vec(a.scale).lerp(vec(b.scale), t).toArray(),
   }
 }
+export function gripAt(prop: HeldProp, clip: Motion | undefined, frame: number): Transform {
+  return clip?.propKeys?.length ? sample(clip.propKeys, frame) : prop.grip
+}
+export function setPropKey(clip: Motion, frame: number, value?: Transform): Motion {
+  const keys = (clip.propKeys ?? []).filter(k => k.frame !== frame)
+  if (value) keys.push({ ...value, frame })
+  return { ...clip, propKeys: keys.length ? keys.sort((a,b) => a.frame - b.frame) : undefined }
+}
+export function shiftPropKey(clip: Motion, from: number, to: number): Motion {
+  const key = clip.propKeys?.find(k => k.frame === from), destination = limit(Math.round(to), 0, clip.frames)
+  return !key || destination === from ? clip : setPropKey(setPropKey(clip, from), destination, key)
+}
 // The timeline shows only the keys controlling the pose. An overridden arm
 // rotation must not erase translation or scale animation from the source.
 export function sampleTrack(clip: Motion, id: number, frame: number): Transform {
@@ -104,7 +116,7 @@ export function retimeMotion(clip: Motion, name: string, frames: number): Motion
   const tracks = Object.fromEntries(Object.entries(clip.tracks).map(([id, keys]) => [id, retime(keys)]))
   const layers = Object.fromEntries(Object.entries(clip.layers ?? {}).map(([id, layer]) =>
     [id, { ...layer, original: retime(layer.original) }]))
-  return { ...clip, name, frames, tracks, layers }
+  return { ...clip, name, frames, tracks, layers, propKeys: clip.propKeys && retime(clip.propKeys) }
 }
 export function emptyMotion(clips: Motion[]): Motion {
   return { name: uniqueName('New clip', clips.map(c => c.name)), frames: 72, tracks: {}, poseMode: true }
@@ -182,11 +194,14 @@ export function holdCurve(name: string, t: number) {
 export function fitStudioHold(bones: Joint[], height: number, clip: Motion, prop?: HeldProp) {
   if (!isHoldClip(clip.name)) return clip
   const frames = new Set(Array.from({ length: 7 }, (_,i) => Math.round(i * clip.frames / 6)))
-  if (prop) for (const id of Object.keys(clip.tracks)) for (const key of resolvedKeys(clip, +id)) frames.add(key.frame)
+  if (prop) {
+    for (const id of Object.keys(clip.tracks)) for (const key of resolvedKeys(clip, +id)) frames.add(key.frame)
+    for (const key of clip.propKeys ?? []) frames.add(key.frame)
+  }
   if (frames.size * bones.length > MAX_SAMPLES) throw new Error('Too many samples. Fit individual poses with Key hold pose instead.')
   const tracks: Motion['tracks'] = {}
   for (const frame of [...frames].sort((a,b) => a - b)) {
-    const options = { ...holdCurve(clip.name, frame / clip.frames), prop }
+    const options = { ...holdCurve(clip.name, frame / clip.frames), prop: prop && { ...prop, grip: gripAt(prop, clip, frame) } }
     const edits = holdPose(bones, poseAt(bones, clip, frame), height, options)
     if (!edits.size) return clip
     for (const [id, value] of edits) (tracks[id] ??= []).push({ ...delta(bones[id], value), frame })

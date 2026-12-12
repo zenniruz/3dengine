@@ -4,8 +4,8 @@ import {
 } from 'three'
 import type { AnimationClip, BufferGeometry, Material } from 'three'
 import { bounds, counts, delta, emptySkin, FPS, jointName, MAX_BONES, MAX_SAMPLES, origin, quat, uniqueName, vec, worldLocal } from './rig'
-import type { Joint, Key, Motion, Part, PoseLayer, Project, Skin, Transform } from './rig'
-import { retarget, sampleTrack } from './motion'
+import type { ChainLink, Joint, Key, Motion, Part, PoseLayer, Project, Skin, Transform } from './rig'
+import { retarget, sample, sampleTrack } from './motion'
 import { localOf } from './scene'
 
 const modelFile = /\.(glb|gltf|fbx|obj)$/i
@@ -166,8 +166,8 @@ function importWeights(m: Mesh, nodes: Object3D[]): Skin {
 
 // Only restore our tagged, rigid subtree. Other bone-parented meshes keep the
 // normal character import path (including their fallback bone influence).
-function attachment(nodes: Object3D[], meshes: Mesh[]) {
-  for (const [bone, node] of nodes.entries()) for (const socket of node.children) {
+function attachment(root: Object3D, nodes: Object3D[], meshes: Mesh[]) {
+  for (const node of [root, ...nodes]) for (const socket of node.children) {
     const tag = socket.userData.rigflowProp, grip = socket.children[0]
     if (tag?.version !== 1 || typeof tag.name !== 'string' || socket.children.length !== 1) continue
     if (!grip.matrixWorld.elements.every(Number.isFinite) || !grip.matrixWorld.determinant()
@@ -178,8 +178,17 @@ function attachment(nodes: Object3D[], meshes: Mesh[]) {
       if (o instanceof Bone || o instanceof SkinnedMesh) rigid = false
       if (o instanceof Mesh && o.geometry.attributes.position) held.add(o)
     })
-    if (rigid && held.size && held.size < meshes.length) return { bone, socket, grip, held, name: tag.name as string }
+    if (rigid && held.size && held.size < meshes.length) return { bone: nodes.indexOf(node), socket, grip, held, name: tag.name as string }
   }
+}
+
+// Grouping is optional editor metadata. The joints, weights and rotation
+// tracks remain ordinary skeletal data even when the extras are stripped.
+function chainLink(data: unknown): ChainLink | undefined {
+  const tag = data as ChainLink & { version: number }
+  if (tag?.version !== 1 || (tag.kind !== 'Tail' && tag.kind !== 'Cape')) return
+  const { kind, group, strand, link } = tag
+  if ([group, strand, link].every(i => Number.isInteger(i) && i >= 0 && i < MAX_BONES)) return { kind, group, strand, link }
 }
 
 export function convert(root: Object3D, clips: AnimationClip[], name: string, notes: string[], motionOnly = false, rigid = false): Project {
@@ -217,14 +226,15 @@ export function convert(root: Object3D, clips: AnimationClip[], name: string, no
     if (!node.matrixWorld.elements.every(Number.isFinite) || !local.scale.every(n => Math.abs(n) > 1e-8)) {
       throw new Error('Invalid or zero-scale joint. Apply transforms in the source file.')
     }
-    return { name: safeName, parent, ...local }
+    const chain = chainLink(node.userData.rigflowChain)
+    return { name: safeName, parent, ...local, ...(chain && { chain }) }
   })
   function part(mesh: Mesh, inverse?: Matrix4): Part {
     const { material } = mesh
     const partName = jointName(mesh.name || 'Mesh', names); names.push(partName)
     return { name: partName, geometry: baked(mesh, inverse), material: Array.isArray(material) ? material.map(standard) : standard(material) }
   }
-  const mount = motionOnly ? undefined : attachment(nodes, meshes)
+  const mount = motionOnly || !nodes.length ? undefined : attachment(root, nodes, meshes)
   const body = mount ? meshes.filter(m => !mount.held.has(m)) : meshes
   const parts = motionOnly ? [] : body.map(m => part(m))
   let prop: Project['prop']
@@ -232,13 +242,13 @@ export function convert(root: Object3D, clips: AnimationClip[], name: string, no
     const inverse = mount.grip.matrixWorld.clone().invert()
     prop = { name: mount.name, bone: mount.bone, socket: localOf(mount.socket), grip: localOf(mount.grip),
       parts: [...mount.held].map(m => part(m, inverse)) }
-    notes.push(`Held prop: ${prop.name} on ${bones[prop.bone].name}.`)
+    notes.push(`Held prop: ${prop.name} on ${bones[prop.bone]?.name ?? 'the scene'}.`)
   }
   if (!motionOnly && (!counts(parts).triangles || bounds(parts).getSize(new Vector3()).length() < 1e-8)) throw new Error('No usable geometry was found.')
   if (meshes.some(m => m.geometry.attributes.joints_1)) notes.push('Only the first four influences per vertex will be used and normalized.')
   if (meshes.some(m => m.morphTargetInfluences?.length)) notes.push('Morph animation is not editable. Only bone clips will be imported.')
   const skins = bones.length && !motionOnly ? body.map(m => importWeights(m, nodes)) : []
-  const motions = readMotions(root, clips, nodes, bones)
+  const motions = readMotions(root, clips, nodes, bones, mount?.grip)
   if (clips.length && !motions.length) notes.push('No compatible bone tracks were found. Object animation is not included.')
   return { name, parts, bones, skins, clips: motions, prop }
 }
@@ -301,27 +311,49 @@ function alignedKeys(clip: AnimationClip, nodes: Object3D[]) {
   }
   return keys
 }
-function readMotions(root: Object3D, clips: AnimationClip[], nodes: Object3D[], bones: Joint[]) {
+// Remove duration padding only when the authored times would yield the
+// very same curve. A third-party editor may have moved or inserted keys.
+function recoverPropKeys(keys: Key[], times: unknown) {
+  if (!Array.isArray(times) || !times.length || times.length > keys.length) return keys
+  const frames = new Set(times), sparse = keys.filter(k => frames.has(k.frame))
+  return sparse.length === times.length && keys.every(k => unchanged(k, sample(sparse, k.frame))) ? sparse : keys
+}
+function readMotions(root: Object3D, clips: AnimationClip[], nodes: Object3D[], bones: Joint[], grip?: Object3D) {
   const out: Motion[] = []
   if (!bones.length) return out
   let remaining = MAX_SAMPLES
+  const targets = grip ? [...nodes, grip] : nodes
   const ids = bones.map((_, i) => i)
   const rest: Key = { ...origin(), frame: 0 }
   for (const clip of clips) {
     const frames = Math.max(1, Math.round(clip.duration * FPS))
-    const aligned = alignedKeys(clip, nodes)
-    remaining -= (aligned ? aligned.size : frames + 1) * bones.length
+    const aligned = alignedKeys(clip, targets)
+    const bakeGrip = !aligned && grip && clip.tracks.some(track => {
+      const { nodeName } = PropertyBinding.parseTrackName(track.name)
+      return nodeName === grip.name || nodeName === grip.uuid
+    })
+    const bakeIds = bakeGrip ? [...ids, nodes.length] : ids
+    remaining -= (aligned ? aligned.size : frames + 1) * targets.length
     if (!(remaining >= 0) || !Number.isFinite(frames)) {
       throw new Error('Too many animation samples for local editing. Import shorter clips.')
     }
     const mixer = new AnimationMixer(root)
     const action = mixer.clipAction(clip).setLoop(LoopOnce, 1)
     action.clampWhenFinished = true; action.play()
-    const tracks: Motion['tracks'] = {}
+    const tracks: Motion['tracks'] = {}, propKeys: Key[] = []
     const times = aligned ? [...aligned.keys()].sort((a, b) => a - b) : Array.from({ length: frames + 1 }, (_, i) => i)
     for (const frame of times) {
       mixer.setTime(frame * clip.duration / frames); root.updateMatrixWorld(true)
-      for (const i of aligned?.get(frame) ?? ids) {
+      for (const i of aligned?.get(frame) ?? bakeIds) {
+        if (grip && i === nodes.length) {
+          const value = localOf(grip)
+          if (!value.scale.every(n => n > 0) || ![...value.scale, ...value.position, ...value.rotation].every(Number.isFinite)) {
+            throw new Error('Invalid prop transform. Check animation keys and use positive scale.')
+          }
+          value.rotation = quat(value.rotation).normalize().toArray()
+          propKeys.push({ ...value, frame })
+          continue
+        }
         const pose = worldLocal(nodes[i].matrixWorld, nodes[bones[i].parent]?.matrixWorld)
         const k = { ...delta(bones[i], pose), frame }
         const row = tracks[i] ??= []
@@ -333,10 +365,11 @@ function readMotions(root: Object3D, clips: AnimationClip[], nodes: Object3D[], 
       if (keys.every(k => unchanged(k, rest))) delete tracks[Number(i)]
     }
     mixer.stopAllAction(); mixer.uncacheRoot(root); root.updateMatrixWorld(true)
-    if (Object.keys(tracks).length) {
+    if (Object.keys(tracks).length || propKeys.length) {
       const name = uniqueName(clip.name.split('|').pop() || 'Motion', out.map(c => c.name))
       const motion: Motion = { name, tracks, frames, poseMode: true }
       if (aligned) recoverPoses(motion, bones, clip.userData.rigflowPoses)
+      if (propKeys.length) motion.propKeys = aligned ? recoverPropKeys(propKeys, clip.userData.rigflowPropKeys) : propKeys
       out.push(motion)
     }
   }

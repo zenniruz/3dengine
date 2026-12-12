@@ -34,27 +34,34 @@ export function drawAxes(ctx: CanvasRenderingContext2D, camera: Camera, width: n
   }
   return axes.reverse()
 }
-export function drawBones(ctx: CanvasRenderingContext2D, points: ReturnType<typeof projectToCanvas>[], bones: Joint[], selected: number, hover: number, labels: boolean, pins?: Landmarks) {
+export function drawBones(ctx: CanvasRenderingContext2D, points: ReturnType<typeof projectToCanvas>[], bones: Joint[], selected: number, hover: number, labels: boolean, pins?: Landmarks, preview = Infinity) {
   ctx.lineJoin = 'round'; ctx.lineCap = 'round'
+  const group = bones[selected]?.chain?.group, opacity = ctx.globalAlpha
+  const alpha = (i: number) => {
+    const fade = preview !== Infinity ? i < preview : group !== undefined && bones[i].chain?.group !== group
+    return fade && i !== hover ? opacity * .35 : opacity
+  }
   for (let i = 0; i < bones.length; i++) {
     const a = points[bones[i].parent], b = points[i]
     if (!a?.visible || !b.visible) continue
     const d = distance(a, b)
     if (d < 7) continue
+    ctx.globalAlpha = alpha(i)
     const x = (b.x - a.x) / d, y = (b.y - a.y) / d
     const w = Math.min(5, d * .096), l = d * .23
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(a.x + x*l - y*w,a.y + y*l + x*w)
     ctx.lineTo(b.x,b.y); ctx.lineTo(a.x + x*l + y*w,a.y + y*l - x*w); ctx.closePath()
     ctx.lineWidth = 3.6; ctx.strokeStyle = '#0b203083'; ctx.stroke()
-    const active = selected === i
+    const active = selected === i || i >= preview
     ctx.lineWidth = 1.35; ctx.strokeStyle = active ? '#ffad58' : '#8fddff'; ctx.stroke()
     ctx.fillStyle = active ? '#ff8623ce' : '#46b8fa90'; ctx.fill()
   }
   for (const [i, pt] of points.entries()) {
     if (!pt.visible) continue
+    ctx.globalAlpha = alpha(i)
     const active = i === selected || pins?.has(i), hot = i === hover
     if (active || hot) dot(ctx, pt, 10.5, '#ff934640', '#ff9346', 1.7)
-    dot(ctx, pt, active ? 5.4 : hot ? 5 : 4.3, active ? '#ff913f' : '#b7eaff', active ? '#50250e' : '#163048', 1.7)
+    dot(ctx, pt, active ? 5.4 : hot ? 5 : 4.3, active ? '#ff913f' : i >= preview ? '#ffc88f' : '#b7eaff', active || i >= preview ? '#50250e' : '#163048', 1.7)
     if (labels || hot) {
       ctx.font = '500 11px "Inter Variable", sans-serif';ctx.textAlign = 'left';ctx.textBaseline = 'middle'
       const name = bones[i].name, w = ctx.measureText(name).width
@@ -62,4 +69,19 @@ export function drawBones(ctx: CanvasRenderingContext2D, points: ReturnType<type
       ctx.fillStyle = active ? '#ffa260' : '#e3eef5';ctx.fillText(name, pt.x + 20, pt.y + 1)
     }
   }
+}
+
+// Bracket the projected corners of the prop's local box, not the joint it
+// follows. This remains visible through a hand or a foreground mesh.
+export function drawProp(ctx: CanvasRenderingContext2D, corners: XY[], selected: boolean) {
+  const xs = corners.map(p => p.x), ys = corners.map(p => p.y)
+  const x0 = Math.min(...xs) - 5, x1 = Math.max(...xs) + 5
+  const y0 = Math.min(...ys) - 5, y1 = Math.max(...ys) + 5
+  const arm = Math.min(12, (x1 - x0) / 3, (y1 - y0) / 3)
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath()
+  for (const x of [x0, x1]) for (const y of [y0, y1]) {
+    ctx.moveTo(x + (x === x0 ? arm : -arm), y); ctx.lineTo(x, y); ctx.lineTo(x, y + (y === y0 ? arm : -arm))
+  }
+  ctx.strokeStyle = '#18191fb0'; ctx.lineWidth = 4; ctx.stroke()
+  ctx.strokeStyle = selected ? '#ff9b52' : '#ffdabf'; ctx.lineWidth = 2; ctx.stroke(); ctx.restore()
 }

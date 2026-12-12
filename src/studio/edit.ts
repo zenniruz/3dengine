@@ -1,6 +1,6 @@
 import { Vector3 } from 'three'
 import { applyDelta, bounds, delta, emptySkin, jointName, MAX_BONES, mirrorIndex, origin, reflectX, reparent, role, vec, worldLocal, worldMatrices } from './rig'
-import type { Joint, Point, Project, Transform } from './rig'
+import type { HeldProp, Joint, Point, Project, Transform } from './rig'
 import { copySkin } from './skin'
 
 // The drawn link ends at the selected joint. Change that offset, not the
@@ -55,6 +55,12 @@ export function extendBone(project: Project, parent: number, paired: boolean) {
   const result = insertBone(project, `Bone_${i}_${left ? 'L' : 'R'}`, parent)
   return insertBone(result, `Bone_${i}_${left ? 'R' : 'L'}`, opposite)
 }
+// Prop keys belong to one object, not to whichever bone is selected. Undo
+// restores the prop and its curves together; a replacement starts clean.
+export function replaceProp(project: Project, prop?: HeldProp): Project {
+  const clips = project.clips.map(clip => clip.propKeys ? { ...clip, propKeys: undefined } : clip)
+  return { ...project, prop, clips }
+}
 export function removeBone(project: Project, id: number): Project {
   const parent = project.bones[id].parent
   const remap = (i: number) => i > id ? i - 1 : i
@@ -80,7 +86,8 @@ export function removeBone(project: Project, id: number): Project {
     Object.entries(rows).filter(([i]) => Number(i) !== id).map(([i, t]) => [remap(Number(i)), t]))
   const clips = project.clips.map(c => ({ ...c, tracks: remapTracks(c.tracks), layers: c.layers && remapTracks(c.layers) }))
   const prop = project.prop && project.prop.bone !== id ? { ...project.prop, bone: remap(project.prop.bone) } : undefined
-  return { ...project, bones, skins, clips, prop }
+  const next = { ...project, bones, skins, clips, prop }
+  return project.prop && !prop ? replaceProp(next) : next
 }
 export function editRest(bones: Joint[], id: number, local: Transform, counterpart: number, keepChildren: boolean) {
   const out = bones.map((b, i) => i === id ? { ...b, ...local } : b)

@@ -31,7 +31,7 @@ const parentSpace = (bones: Joint[], world: Matrix4[], id: number) =>
 
 // Rotate about a fixed pivot. Resolve the swing in the pivot's parent basis,
 // not in bind space: the character may already be turning, scaled or crouching.
-function swing(bones: Joint[], pose: Transform[], world: Matrix4[], pivot: number, tip: number, goal: Vector3) {
+export function swing(bones: Joint[], pose: Transform[], world: Matrix4[], pivot: number, tip: number, goal: Vector3) {
   const inverse = parentSpace(bones, world, pivot), center = vec(pose[pivot].position)
   const from = point(world[tip]).applyMatrix4(inverse).sub(center)
   const to = goal.clone().applyMatrix4(inverse).sub(center)

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Box, ChevronUp, CircleHelp, Cuboid, Expand, Grid2X2, ListTree, Maximize, Minimize, Minus, MousePointer2,
+import { Box, ChevronUp, CircleHelp, Crosshair, Cuboid, Expand, Grid2X2, ListTree, Maximize, Minimize, Minus, MousePointer2,
   Move, Plus, Rotate3D, Scan, Scaling, SlidersHorizontal, Triangle, Redo2, Undo2 } from 'lucide-react'
 import type { Studio } from '../useStudio'
 import { Viewport } from '../view/Viewport'
@@ -24,24 +24,33 @@ export function Canvas({ s }: { s: Studio }) {
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).matches('input,select,textarea') || s.dialog || e.ctrlKey || e.metaKey) return
-      if (e.key.toLowerCase() === 'f') viewport.current?.frame('Perspective')
+      if (e.key.toLowerCase() === 'f') {
+        if (s.soloProp) s.toggleSolo()
+        viewport.current?.frame('Perspective')
+      }
       if (e.key === 'Escape' && !viewport.current?.cancelTransform()) setLarge(false)
     }
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
-  }, [s.dialog])
+  }, [s.dialog, s.soloProp])
   return <main className={`viewport ${large ? 'large' : ''}`} aria-label="3D character viewport">
     <canvas ref={canvas} className="render-canvas" aria-label="Interactive character" />
     <canvas ref={overlay} className="overlay-canvas" aria-hidden />
     {failed && <div className="gl-error">WebGL 2 is unavailable. Enable hardware acceleration or try another browser.</div>}
     <Menu label="Camera view" className="view-menu" options={views.map(name => ({ name, active: name === view, action: () => viewport.current?.frame(name) }))}>
       <Box size={15} />{view}</Menu>
+    {s.project.prop && s.mode !== 'Weights' && !s.previewBones && <div className="prop-chip float-panel">
+      <button className="select-prop" title={`Select prop · ${s.project.prop.name}`} aria-label="Select prop" aria-pressed={s.editingProp}
+        onClick={s.selectProp}><Box size={15}/><span>{s.project.prop.name}</span></button>
+      <IconButton icon={Crosshair} size={15} label="Focus prop (.)" onClick={s.focusPropView} />
+      <button className="solo-prop" aria-label="Solo prop" aria-pressed={s.soloProp} title="Isolate prop for editing" onClick={s.toggleSolo}>Solo</button>
+    </div>}
     <div className="tool-strip float-panel">
       {s.mode !== 'Weights' && tools.map(([name,Icon,label]) => <IconButton key={name} size={18} icon={Icon} label={label}
-        disabled={!s.bone || (name === 'scale' && s.locked) || (name !== 'select' && s.mode === 'Animate' && !s.editingProp && !s.clip)}
-        title={name === 'scale' && s.locked ? 'Scale is disabled while bone lengths are locked' : label} active={s.tool === name} onClick={() => s.selectTool(name)}/>)}
+        disabled={!s.bone || (name === 'scale' && s.locked) || (name === 'translate' && s.pinned) || (name !== 'select' && s.mode === 'Animate' && !s.editingProp && !s.clip)}
+        title={name === 'scale' && s.locked ? 'Scale is disabled while bone lengths are locked' : name === 'translate' && s.pinned ? 'Rotate this base or drag a lower joint' : label} active={s.tool === name} onClick={() => s.selectTool(name)}/>)}
       {s.mode !== 'Weights' && <hr />}
-      <IconButton icon={Scan} size={18} label="Frame character (F)" onClick={() => viewport.current?.frame('Perspective')} />
+      <IconButton icon={Scan} size={18} label="Frame character (F)" onClick={() => { if (s.soloProp) s.toggleSolo(); viewport.current?.frame('Perspective') }} />
       <IconButton icon={large ? Minimize : Maximize} size={16} label={large ? 'Exit full view' : 'Maximize viewport'} onClick={() => setLarge(!large)} />
     </div>
     <div className="float-panel shading">

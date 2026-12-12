@@ -83,11 +83,30 @@ function spacing(height: number, clearance: number, parts?: Part[]) {
 }
 
 export function propSocket(p: Project, id: number, parts: Part[]): Transform {
-  const height = characterHeight(p.parts), bind = worldMatrices(p.bones)
+  const height = characterHeight(p.parts)
+  if (id === -1) {
+    const center = bounds(p.parts).getCenter(new Vector3())
+    return { ...origin(), position: center.addScaledVector(new Vector3(.23,.12,.22), height).toArray() }
+  }
+  const bind = worldMatrices(p.bones)
   const { side, clearance, rotation } = handBasis(p.bones, bind, id)
-  const scale = new Vector3(1, 1, 1).divide(vec(unpack(bind[id]).scale))
-  const offset = side ? new Vector3(-side * spacing(height, clearance, parts), 0, palm * height) : new Vector3()
+  const joint = unpack(bind[id]), scale = new Vector3(1, 1, 1).divide(vec(joint.scale))
+  // Unknown bones have no palm frame. Start in front of the joint rather
+  // than burying the centered mesh inside the torso at local zero.
+  if (!side) rotation.copy(quat(joint.rotation).invert())
+  const offset = side ? new Vector3(-side * spacing(height, clearance, parts), 0, palm * height)
+    : new Vector3(0, 0, .1 * height + bounds(parts).getSize(new Vector3()).z / 2)
   return { position: offset.applyQuaternion(rotation).multiply(scale).toArray(), rotation: rotation.toArray(), scale: scale.toArray() }
+}
+
+// When releasing an attachment into the scene, freeze the current socket in
+// world space. The grip (and all its local keys) stay exactly as authored.
+export function remount(p: Project, pose: Transform[], id: number): HeldProp {
+  const prop = p.prop!
+  if (id === prop.bone) return prop
+  const socket = id < 0 ? unpack(worldMatrices(p.bones, pose)[prop.bone].multiply(matrix(prop.socket)))
+    : propSocket(p, id, prop.parts)
+  return { ...prop, bone: id, socket }
 }
 
 // A prop owns the freshly decoded meshes, not the source rig, weights or clips.

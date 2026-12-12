@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Vector3 } from 'three'
-import { AlertTriangle, Box, Camera, Download, Film, Hand, LoaderCircle, PackagePlus, Plus, Trash2, UploadCloud, WandSparkles, X } from 'lucide-react'
+import { AlertTriangle, Box, Camera, Download, Film, Hand, LoaderCircle, PackagePlus, Plus, Spline, Trash2, UploadCloud, WandSparkles, Wind, X } from 'lucide-react'
 import type { ImportKind, Studio } from '../useStudio'
 import { bounds, counts, FPS, MAX_BONES, mirrorIndex, uniqueName } from '../studio/rig'
 import { demoCamera } from '../studio/camera'
@@ -48,9 +48,10 @@ function ImportDialog({ s, kind }: { s: Studio; kind: ImportKind }) {
       <button aria-pressed={prop} onClick={() => s.open('prop')}>Held prop</button>
     </div>}
     <p>{motion ? 'Import skeletal clips by matching bone names and rest orientations. Check the result before exporting.'
-      : prop ? 'Attach a second model without replacing the character. It follows one bone as a rigid object. Its own rig and clips are ignored.'
+      : prop ? 'Add a rigid object that follows a bone or moves freely. You can animate it separately. Its own rig and clips are ignored.'
       : 'Choose a model and its supporting files together. All processing stays in this browser.'}</p>
     {prop && <div className="inline-field">Attach to<Select label="Attachment bone" value={bone} onChange={v => setBone(+v)}>
+      <option value={-1}>None · Free in scene</option>
       {s.project.bones.map((b,i) => <option key={i} value={i}>{b.name}</option>)}
     </Select></div>}
     <input hidden type="file" ref={input} aria-label={prop ? 'Prop files' : 'Model files'} multiple accept=".glb,.gltf,.bin,.fbx,.obj,.mtl,.png,.jpg,.jpeg,.webp,.bmp" onChange={e => {
@@ -66,7 +67,7 @@ function ImportDialog({ s, kind }: { s: Studio; kind: ImportKind }) {
     {motion ? <button className="button wide" onClick={s.loadLibrary}><Film size={16}/> Add 9 studio motions</button>
       : prop ? <>
         <button className="button wide" onClick={() => s.attachProp('Field camera', demoCamera(), bone)}><Camera size={16}/> Try demo camera</button>
-        <p className="muted">Include materials, buffers and images with your model. Adjust the grip in Animate.{s.project.prop && ' This replaces the current prop.'}</p>
+        <p className="muted">Include materials, buffers and images with your model. Adjust the grip in Animate.{s.project.prop && ' This replaces the current prop and its keys.'}</p>
       </> : <p className="muted">Include glTF buffers and textures, or OBJ materials and images. Rigged characters keep their bone hierarchy. Save the current character before replacing it.</p>}
   </Modal>
 }
@@ -188,12 +189,52 @@ function FingersDialog({ s }: { s: Studio }) {
       text={<><Hand size={15}/> {count ? `Add ${count} joints` : 'Add fingers'}</>} />
   </Modal>
 }
+function ChainsDialog({ s }: { s: Studio }) {
+  const { chainOptions: o, setChainOptions: set, project, chainPlan } = s
+  const cape = o.kind === 'Cape', full = chainPlan!.bones.length > MAX_BONES
+  const count = chainPlan!.bones.length - project.bones.length
+  return <section className="fit-dialog panel" role="dialog" aria-label={`${o.kind} rig`}>
+    <div className="panel-head">{cape ? <Wind size={17}/> : <Spline size={17}/>} {o.kind} rig <span className="grow"/>
+      <IconButton icon={X} label="Cancel rig addition" onClick={() => s.open(null)} /></div>
+    <div className="scroll fit-content chain-options">
+      <p>Orbit to check the orange joints. Distances are relative to character height.</p>
+      <div className="inline-field">Parent<Select label="Chain parent" value={o.parent} onChange={v => set({ ...o, parent: +v })}>
+        {project.bones.map((b,i) => <option key={i} value={i}>{b.name}</option>)}
+      </Select></div>
+      <div className="inline-field">Skin<Select label="Chain skin" value={o.skin} onChange={v => set({ ...o, skin: v as typeof o.skin })}>
+        <option value="none">Bones only</option><option value="nearby">Bind nearby</option><option value="surface">Add fitted mesh</option>
+      </Select></div>
+      {o.skin === 'nearby' && <>
+        <div className="inline-field">Mesh<Select label="Bind to mesh" value={o.part} onChange={v => set({ ...o, part: +v })}>
+          <option value={-1}>All meshes</option>{project.parts.map((part,i) => <option key={i} value={i}>{part.name}</option>)}
+        </Select></div>
+        <Range label="Bind radius" min={1} max={16} value={o.radius} change={radius => set({ ...o, radius })} suffix="%"/>
+        <p className="muted">Reweights nearby vertices except painted ones. Keep the radius clear of the body.</p>
+      </>}
+      {o.skin === 'surface' && <p className="muted">Adds a new weighted {o.kind.toLowerCase()} mesh. Existing weights stay intact.</p>}
+      <Range label={cape ? 'Joints per strand' : 'Joints'} min={3} max={16} value={o.joints} change={joints => set({ ...o, joints })} />
+      {cape && <Range label="Strands" min={2} max={7} value={o.strands} change={strands => set({ ...o, strands })}/>}
+      <Range label="Length" min={8} max={140} value={o.length} change={length => set({ ...o, length })} suffix="%"/>
+      {cape && <Range label="Hem width" min={8} max={120} value={o.width} change={width => set({ ...o, width })} suffix="%"/>}
+      <Range label="Back offset" min={-35} max={50} value={o.back} change={back => set({ ...o, back })} suffix="%"/>
+      <Range label="Height offset" min={-40} max={40} value={o.rise} change={rise => set({ ...o, rise })} suffix="%"/>
+      <Range label={cape ? 'Tilt back' : 'Tilt down'} min={-90} max={90} value={o.angle} change={angle => set({ ...o, angle })} suffix="°"/>
+      {!cape && <Range label="Curve" min={-180} max={180} value={o.curve} change={curve => set({ ...o, curve })} suffix="°"/>}
+      {o.skin === 'none' && <p className="muted">Place joints now, paint or bind weights later.</p>}
+    </div>
+    <div className="panel-bottom">
+      {full && <p className="warning">Limit: {MAX_BONES} joints. Reduce the count.</p>}
+      <button className="button primary wide" disabled={full} onClick={s.createChains}><Plus size={16}/> Add {count} joints</button>
+    </div>
+  </section>
+}
 export function Dialogs({ s }: { s: Studio }) {
   const [preserve, setPreserve] = useState(true)
   switch(s.dialog) {
     case 'motion': case 'import': case 'prop': return <ImportDialog s={s} kind={s.dialog} />
     case 'review': return <Review s={s} />
     case 'fingers': return <FingersDialog s={s} />
+    case 'chains': return <ChainsDialog s={s} />
     case 'export': return <ExportDialog s={s} />
     case 'add': case 'newClip': case 'clip': case 'rename': return <NameDialog s={s} />
     case 'hold': return <Modal s={s} title={`Fit hands throughout ${s.clip.name}?`}>
@@ -225,10 +266,10 @@ export function Dialogs({ s }: { s: Studio }) {
       <p>Orbit by dragging empty space. Right-drag to pan, scroll to zoom, or click an axis to snap the view.</p>
       <div className="shortcuts">{[
         ['Rig / Weights / Animate','1 / 2 / 3'],['Select / Move / Rotate / Scale','Q / W / E / R'],['Frame / Grid / Skeleton','F / G / B'],
-        ['Extend bone / Focus joint','Shift E / .'],['Undo / Redo','Ctrl Z / Ctrl Shift Z'],['Preview / Step','Space / ← →'],['Insert key / Remove key','K / Delete'],
+        ['Extend bone / Focus selection','Shift E / .'],['Undo / Redo','Ctrl Z / Ctrl Shift Z'],['Preview / Step','Space / ← →'],['Insert key / Remove key','K / Delete'],
         ['Subtract / Sample weight','Shift / Alt + drag'],['Save all as GLB','Ctrl S'],
       ].map(([name,shortcut]) => <div key={name}>{name}<kbd>{shortcut}</kbd></div>)}</div>
-      <p className="muted">In Rig, extend a bone or add finger chains, then adjust Length. In Animate, drag a hand or foot to bend the limb. Pose over motion holds your edits until you add another pose. Export to save.</p>
+      <p className="muted">In Rig, extend bones or add fingers, a tail or a cape. In Animate, drag a hand, foot or chain tip. Select the prop by name and press K to animate it. Export to save.</p>
     </Modal>
     case 'reset': return <Modal s={s} title="Restore the demo?">
       <p>Replace this project and undo history with the original Atlas-01 character. Export first to keep your work.</p>

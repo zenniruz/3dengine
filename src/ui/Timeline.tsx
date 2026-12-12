@@ -1,8 +1,8 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
-import { Bone, ChevronDown, ChevronUp, Clapperboard, Diamond, DiamondPlus, Film, Layers,
+import { Bone, Box, ChevronDown, ChevronUp, Clapperboard, Diamond, DiamondPlus, Film, Layers,
   Pause, Play, Plus, Repeat2, Settings2, SkipBack, SkipForward, StepBack, StepForward } from 'lucide-react'
-import type { Studio } from '../useStudio'
+import type { Channel, Studio } from '../useStudio'
 import { FPS, limit } from '../studio/rig'
 import type { Key } from '../studio/rig'
 import { Field, IconButton, Menu, Select } from './Controls'
@@ -20,14 +20,17 @@ export function Timeline({ s }: { s: Studio }) {
   const ruler = useRef<HTMLDivElement>(null)
   const tracks = useRef<HTMLDivElement>(null)
   const [space, setSpace] = useState(900)
-  const drag = useRef<{id: number; from: number; x: number} | null>(null)
+  const drag = useRef<{id: Channel; from: number; x: number} | null>(null)
   const length = clip?.frames ?? 72
   const at = (f: number) => `${100 * f / length}%`
   const step = [1,2,3,4,6,8,10,12,16,24,30,48,60,96,120,240,480,960].find(x => x / length * space > 63) ?? length
   const marks = Array.from({ length: Math.floor(length / step) + 1 }, (_,i) => i * step)
-  const ids = s.project.bones.map((_,i) => i).filter(i => clip?.tracks[i] || i === s.selected)
+  const ids: Channel[] = s.project.bones.map((_,i) => i).filter(i => clip?.tracks[i] || i === s.selected)
   if (clip && s.selected >= 0 && !clip.tracks[s.selected]) { ids.splice(ids.indexOf(s.selected), 1); ids.unshift(s.selected) }
-  const dense = (id: number) => (ids.length > 60 && !clip?.layers?.[id]) || (clip?.tracks[id]?.length ?? 0) > 60
+  if (s.project.prop) ids.unshift('prop')
+  const active = s.editingProp ? 'prop' : s.selected
+  const keysFor = (id: Channel) => id === 'prop' ? clip?.propKeys : clip?.tracks[id]
+  const dense = (id: Channel) => (id !== 'prop' && ids.length > 60 && !clip?.layers?.[id]) || (keysFor(id)?.length ?? 0) > 60
   function locate(e: PointerEvent) {
     const r = ruler.current!.getBoundingClientRect()
     return limit(Math.round((e.clientX - r.left) / r.width * length), 0, length)
@@ -38,11 +41,11 @@ export function Timeline({ s }: { s: Studio }) {
     let next = locate(e)
     e.currentTarget.setPointerCapture(e.pointerId)
     if (id !== undefined) {
-      const bone = Number(id)
-      s.select(bone)
-      if (from !== undefined || (dense(bone) && clip.tracks[bone]?.some(k => k.frame === next))) {
+      const channel = id === 'prop' ? id : Number(id)
+      s.selectChannel(channel)
+      if (from !== undefined || (dense(channel) && keysFor(channel)?.some(k => k.frame === next))) {
         if (from !== undefined) next = Number(from)
-        drag.current = { id: bone, from: next, x: e.clientX }
+        drag.current = { id: channel, from: next, x: e.clientX }
       }
     }
     s.scrub(next)
@@ -58,13 +61,13 @@ export function Timeline({ s }: { s: Studio }) {
   }
   useEffect(() => {
     tracks.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
-  }, [s.selected, s.editingProp, s.compactTimeline, s.clipIndex, ids.indexOf(s.selected)])
+  }, [active, s.compactTimeline, s.clipIndex, ids.indexOf(active)])
   useEffect(() => {
     if (!ruler.current) return
     const observer = new ResizeObserver(([entry]) => setSpace(entry.contentRect.width))
     observer.observe(ruler.current); return () => observer.disconnect()
   }, [s.compactTimeline, !!clip])
-  return <section inert={!!s.fitBones} className={`timeline ${s.compactTimeline ? 'folded' : ''}`} aria-label="Timeline">
+  return <section inert={!!s.previewBones} className={`timeline ${s.compactTimeline ? 'folded' : ''}`} aria-label="Timeline">
     <div className="transport">
       <div className="clip-controls">
         <Film size={16} />
@@ -88,7 +91,7 @@ export function Timeline({ s }: { s: Studio }) {
         <Select label="Playback speed" value={s.speed} onChange={n => s.setSpeed(Number(n))}>
           {[.25,.5,1,1.5,2].map(n => <option key={n} value={n}>{n * FPS} fps</option>)}
         </Select>
-        <button className="button key-button" title="Add keyframe (K)" aria-label="Add keyframe" disabled={!s.bone || !clip || s.editingProp} onClick={() => s.key()}>
+        <button className="button key-button" title="Add keyframe (K)" aria-label="Add keyframe" disabled={!s.bone || !clip} onClick={() => s.key()}>
           <DiamondPlus size={16}/><span>Keyframe</span></button>
         <IconButton icon={s.compactTimeline ? ChevronUp : ChevronDown} label={s.compactTimeline ? 'Expand timeline' : 'Collapse timeline'} onClick={() => s.setCompactTimeline(!s.compactTimeline)} />
       </div>
@@ -104,21 +107,26 @@ export function Timeline({ s }: { s: Studio }) {
         </div>
       </div>
       <div ref={tracks} className="track-scroll scroll">
-        {ids.map(id => <div className={`track ${!s.editingProp && id === s.selected ? 'selected' : ''}`} key={id}>
-          <div className="track-label"><button onClick={() => s.select(id)} title={clip.layers?.[id] ? 'Pose keys override the original motion' : undefined}>
-            {clip.layers?.[id] ? <Layers size={14} className="pose-layer"/> : <Bone size={14} />}<span>{s.project.bones[id].name}</span></button>
-            <button className="track-add" title={`${clip.tracks[id]?.some(k=>k.frame === frame) ? 'Remove' : 'Insert'} key on ${s.project.bones[id].name}`} onClick={() => {
-              s.select(id); s.key(clip.tracks[id]?.some(k => k.frame === frame), id)
-            }}><Diamond size={11} fill={clip.tracks[id]?.some(k=>k.frame === frame) ? 'currentColor' : 'none'} /></button></div>
-          <div className="key-area" data-id={id} onPointerDown={begin} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
-            <div className="keys" data-id={id}>
-              {dense(id) && clip.tracks[id] ? <BakedRow keys={clip.tracks[id]} space={space} length={length} /> :
-                clip.tracks[id]?.map(k => <button key={k.frame} data-id={id} data-from={k.frame} className={`key ${k.frame === frame ? 'here' : ''}`}
-                onClick={e => { if (e.detail === 0) { s.select(id); s.scrub(k.frame) } }}
-                title={`${s.project.bones[id].name} · Frame ${k.frame}`} style={{left: at(k.frame)}} />)}
+        {ids.map(id => {
+          const keys = keysFor(id), here = keys?.some(k => k.frame === frame) ?? false
+          const name = id === 'prop' ? s.project.prop!.name : s.project.bones[id].name
+          const layer = id !== 'prop' && clip.layers?.[id]
+          return <div className={`track ${id === active ? 'selected' : ''}`} key={id}>
+            <div className="track-label"><button onClick={() => s.selectChannel(id)} title={id === 'prop' ? 'Select prop' : layer ? 'Pose keys override the original motion' : undefined}>
+              {id === 'prop' ? <Box size={14} className="prop-icon"/> : layer ? <Layers size={14} className="pose-layer"/> : <Bone size={14} />}<span>{name}</span></button>
+              <button className="track-add" title={`${here ? 'Remove' : 'Insert'} key on ${name}`} onClick={() => {
+                s.selectChannel(id); s.key(here, id)
+              }}><Diamond size={11} fill={here ? 'currentColor' : 'none'} /></button></div>
+            <div className="key-area" data-id={id} onPointerDown={begin} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
+              <div className="keys" data-id={id}>
+                {dense(id) && keys ? <BakedRow keys={keys} space={space} length={length} /> :
+                  keys?.map(k => <button key={k.frame} data-id={id} data-from={k.frame} className={`key ${k.frame === frame ? 'here' : ''}`}
+                  onClick={e => { if (e.detail === 0) { s.selectChannel(id); s.scrub(k.frame) } }}
+                  title={`${name} · Frame ${k.frame}`} style={{left: at(k.frame)}} />)}
+              </div>
             </div>
           </div>
-        </div>)}
+        })}
       </div>
       <div className="time-lines"><div style={{backgroundSize: `${step / length * 100}% 100%`}}><i style={{left: at(frame)}} /></div></div>
     </div> : <div className="timeline-empty"><Clapperboard size={18}/>{s.bone ? 'Create a clip to add keyframes.' : 'Fit or create a skeleton to start animating.'}

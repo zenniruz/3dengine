@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bone, Box, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Eye, EyeOff, FilePlus2, Hand, ListTree,
-  Plus, Search, Triangle, WandSparkles, Waypoints, X, Play, Pause, Music2, Clapperboard, Pencil, FileUp } from 'lucide-react'
+  Plus, Search, Spline, Triangle, WandSparkles, Waypoints, Wind, X, Play, Pause, Music2, Clapperboard, Pencil, FileUp } from 'lucide-react'
 import type { Studio } from '../useStudio'
 import { FPS } from '../studio/rig'
 import { IconButton } from './Controls'
@@ -48,7 +48,7 @@ export function Hierarchy({ s }: { s: Studio }) {
   useEffect(() => {
     panel.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
   }, [s.selected, s.editingProp, s.clipIndex, showMotions, s.drawer, fold])
-  return <aside ref={panel} inert={!!s.fitBones} className={`left-panel panel ${s.drawer === 'left' ? 'open' : ''}`} aria-label="Scene panel">
+  return <aside ref={panel} inert={!!s.previewBones} className={`left-panel panel ${s.drawer === 'left' ? 'open' : ''}`} aria-label="Scene panel">
     {s.mode === 'Animate' && <div className="panel-tabs"><button className={clips ? 'chosen' : ''} onClick={() => setClips(true)}>Clips</button>
       <button className={!clips ? 'chosen' : ''} onClick={() => setClips(false)}>Hierarchy</button></div>}
     <div className="panel-head">
@@ -85,7 +85,7 @@ export function Hierarchy({ s }: { s: Studio }) {
               <button className="tree-name" onClick={() => s.toggleDisplay('mesh')}>Mesh</button>{eye('mesh')}</div>
             {p.prop && <div className={`tree-row group-row prop-row ${s.editingProp ? 'selected' : ''}`}>
               <span className="arrow-space" /><Box size={14} />
-              <button className="tree-name" title={`Edit prop on ${p.bones[p.prop.bone].name}`} aria-pressed={s.editingProp} onClick={s.selectProp}>{p.prop.name}</button>{eye('prop')}</div>}
+              <button className="tree-name" title={`Edit prop on ${p.bones[p.prop.bone]?.name ?? 'the scene'}`} aria-pressed={s.editingProp} onClick={s.selectProp}>{p.prop.name}</button>{eye('prop')}</div>}
             <div className="tree-row group-row rig-row">{arrow(-1)}<Waypoints size={16} />
               <button className="tree-name" onClick={() => flip(-1)}>Armature</button><span className="count">{p.bones.length}</span>{eye('skeleton')}</div>
           </>}
@@ -104,6 +104,10 @@ export function Hierarchy({ s }: { s: Studio }) {
         {s.mode === 'Rig' && <div className="rig-buttons">
           <button className="button" onClick={() => s.open('add')}><Plus size={15}/> Add bone</button>
           <button className="button" disabled={!s.bone} onClick={() => s.open('fingers')} title="Create finger chains on a hand"><Hand size={15}/> Fingers</button>
+        </div>}
+        {s.mode === 'Rig' && <div className="rig-buttons">
+          <button className="button" disabled={!s.bone} onClick={() => s.startChains('Tail')} title="Add a flexible tail chain"><Spline size={15}/> Tail</button>
+          <button className="button" disabled={!s.bone} onClick={() => s.startChains('Cape')} title="Add a cape with linked strands"><Wind size={15}/> Cape</button>
         </div>}
         <button className="button wide accent-outline" onClick={() => s.open('fit')}><WandSparkles size={16}/> Auto-rig</button>
       </div>

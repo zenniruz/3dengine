@@ -4,16 +4,17 @@ import {
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
-import type { Studio, Pick } from '../useStudio'
+import type { Channel, Studio, Pick } from '../useStudio'
 import { bounds, worldMatrices } from '../studio/rig'
 import { resolvedKeys } from '../studio/motion'
 import type { Joint, Skin } from '../studio/rig'
 import type { PoseEdits } from '../studio/pose'
+import { chainRoot } from '../studio/chainPose'
 import { copySkin } from '../studio/skin'
 import { assemble, localOf, setLocal, setSkin } from '../studio/scene'
 import { stage } from './stage'
 import { dab, showHeat } from './paint'
-import { directions, distance, drawAxes, drawBones, projectToCanvas } from './overlay'
+import { directions, distance, drawAxes, drawBones, drawProp, projectToCanvas } from './overlay'
 import type { ViewName, XY } from './overlay'
 
 /** Imperative resources live for the lifetime of the viewport, not a React frame. */
@@ -40,9 +41,10 @@ export class Viewport {
   private ray = new Raycaster()
   private pointer?: XY
   private hover = -1
+  private hoverProp = false
   private stroke?: Skin[]
   private picked?: Pick
-  private drag?: { id: number; plane: Plane; offset: Vector3; start: XY; pin: boolean; rest?: Joint[] }
+  private drag?: { id: Channel; plane: Plane; offset: Vector3; start: XY; pin: boolean; rest?: Joint[] }
   private target = new Object3D()
   private edits?: PoseEdits
   private moved = false
@@ -115,20 +117,21 @@ export class Viewport {
   sync(state: Studio) {
     const old = this.state; this.state = state
     const p = state.project
-    const newModel = !old || old.resetCamera !== state.resetCamera || old.project.parts !== p.parts
-    const changed = newModel || p.bones !== old.project.bones
+    const newModel = !old || old.resetCamera !== state.resetCamera
+    const changed = newModel || old.project.parts !== p.parts || p.bones !== old.project.bones
     const reskin = changed || old.project.skins !== p.skins
     const prop = changed || old.project.prop !== p.prop
     const appearance = prop || reskin || old.mode !== state.mode || old.selected !== state.selected || old.display !== state.display
-      || !!old.fitBones !== !!state.fitBones
+      || !!old.previewBones !== !!state.previewBones || old.soloProp !== state.soloProp
     const controls = prop || old.tool !== state.tool || old.selected !== state.selected || old.mode !== state.mode
       || old.playing !== state.playing || old.dialog !== state.dialog || !!old.clip !== !!state.clip
       || old.editingProp !== state.editingProp || old.locked !== state.locked || old.display.prop !== state.display.prop
     const motion = newModel || old.mode !== state.mode || old.clipIndex !== state.clipIndex
     const focus = state.focus && state.focus !== old?.focus ? state.focus : null
     if (!focus && !appearance && !controls && !motion && state.frame === old.frame && state.clip === old.clip
-        && state.fitBones === old.fitBones && state.brush === old.brush) return
-    if (this.drag && (this.drag.pin ? !state.fitBones : changed || state.selected !== this.drag.id
+        && state.previewBones === old.previewBones && state.brush === old.brush) return
+    if (this.drag && (this.drag.pin ? !state.fitBones : changed
+      || (this.drag.id === 'prop' ? prop || !state.editingProp || !state.display.prop : state.selected !== this.drag.id || state.editingProp)
       || state.mode !== old.mode || state.tool !== old.tool || state.locked !== old.locked
       || state.frame !== old.frame || state.clip !== old.clip || state.playing || state.dialog)) this.clearDrag()
     if (this.gizmo.dragging && (controls || state.frame !== old.frame || state.clip !== old.clip)) this.cancelGizmo()
@@ -143,9 +146,11 @@ export class Viewport {
     }
     if (!this.actor) return
     if (prop && !changed) this.actor.setProp(p.prop)
-    if (!newModel && motion && this.autoFrame) this.frame()
+    if (state.chainPlan && (!old?.chainPlan || old.chainOptions.kind !== state.chainOptions.kind)) this.frame('Perspective')
+    else if (old?.chainPlan && !state.chainPlan && !newModel) this.autoFrame = false
+    else if (!newModel && this.autoFrame && (motion || state.chainPlan)) this.frame()
     if (appearance) {
-      this.actor.socket.visible = state.display.prop && state.mode !== 'Weights' && !state.fitBones
+      this.actor.socket.visible = state.display.prop && state.mode !== 'Weights' && !state.previewBones
       this.actor.propMeshes.forEach((m, i) => {
         m.castShadow = m.receiveShadow = true
         m.material = state.display.wireframe ? this.wire : p.prop!.parts[i].material
@@ -153,7 +158,7 @@ export class Viewport {
       this.actor.meshes.forEach((m,i) => {
         if (reskin && !changed && p.skins[i]) setSkin(m, p.skins[i])
         if (state.mode === 'Weights' && !m.geometry.attributes.normal) m.geometry.computeVertexNormals()
-        m.visible = state.display.mesh
+        m.visible = state.display.mesh && !state.soloProp
         m.material = state.mode === 'Weights' ? this.heat : state.display.wireframe ? this.wire : p.parts[i].material
         if (state.mode !== 'Weights' && m.geometry.hasAttribute('paint')) {
           const color = p.parts[i].geometry.attributes.color
@@ -162,11 +167,11 @@ export class Viewport {
         }
       })
       this.floor.grid.visible = state.display.grid
-      this.floor.shadow.visible = this.floor.contact.visible = state.display.mesh
+      this.floor.shadow.visible = this.floor.contact.visible = state.display.mesh && !state.soloProp
       if (state.mode === 'Weights' && state.bone) showHeat(this.actor.meshes, p.skins, state.selected)
     }
     if (controls) {
-      this.hover = -1
+      this.hover = -1; this.hoverProp = false; this.gizmo.axis = null
       // With length locking, translation moves a world-space target, never a
       // bone. Even mid-drag the skinned mesh sees only solved rotations.
       const node = state.editingProp ? this.actor.grip : state.locked && state.tool === 'translate'
@@ -187,7 +192,7 @@ export class Viewport {
     const s = this.state
     const pose = this.drag?.rest ?? s.pose
     this.actor.bones.forEach((node,i) => setLocal(node, edits?.get(i) ?? pose[i]))
-    if (s.project.prop) setLocal(this.actor.grip, s.project.prop.grip)
+    if (s.grip) setLocal(this.actor.grip, s.grip)
     this.actor.root.updateMatrixWorld(true)
     if (s.mode === 'Rig') this.actor.skeleton?.calculateInverses()
     if (!edits && s.bone) this.target.position.setFromMatrixPosition(this.actor.bones[s.selected].matrixWorld)
@@ -228,25 +233,41 @@ export class Viewport {
       })
     }
     if (lift < .05 * this.size || lift > this.size * 2) lift = 0
-    const target = this.center.clone(); target.y += lift / 2
-    const fit = Math.max((this.size + lift) / .86, Math.max(extents.x, extents.z) / (.77 * this.camera.aspect))
+    const rig = this.state.previewBones ?? this.state.project.bones
+    if (rig.some(b => b.chain)) {
+      const world = worldMatrices(rig)
+      rig.forEach((b,i) => { if (b.chain) box.expandByPoint(new Vector3().setFromMatrixPosition(world[i])) })
+      box.getSize(extents)
+    }
+    const target = box.getCenter(new Vector3()); target.y += lift / 2
+    const fit = Math.max((Math.max(...extents.toArray()) + lift) / .86, Math.max(extents.x, extents.z) / (.77 * this.camera.aspect))
     const distance = fit / (2 * Math.tan(this.camera.fov * Math.PI / 360))
     this.orbit.target.copy(target); this.autoFrame = true
     this.orbit.minDistance = this.size * .12; this.orbit.maxDistance = this.size * 16
     this.camera.near = this.size * .005; this.camera.far = this.size * 50; this.camera.updateProjectionMatrix()
-    this.camera.position.copy(target).addScaledVector(new Vector3(...directions[view]).normalize(), distance)
+    const direction = new Vector3(...directions[view])
+    if (view === 'Perspective' && this.state.chainPlan) {
+      if (this.state.chainOptions.kind === 'Tail') direction.set(1, .18, -.6)
+      else direction.set(.43, .15, -1)
+    }
+    this.camera.position.copy(target).addScaledVector(direction.normalize(), distance)
     this.orbit.update(); this.activeView = view; this.nameView(view); this.redraw()
   }
-  private focusJoint(id: number, top?: boolean) {
-    const bone = this.actor?.bones[id]
-    if (!bone) return
+  private focusJoint(id: Channel, top?: boolean) {
+    const node = id === 'prop' ? this.actor?.grip : this.actor?.bones[id]
+    if (!node) return
     // Preserve the orbit when focusing manually. For new finger chains look
     // across the open palm, where the tiny joints are easiest to distinguish.
     this.autoFrame = false
     const direction = top === undefined ? this.camera.position.clone().sub(this.orbit.target)
       : top ? new Vector3(0, 1, .08) : new Vector3(0, 0, 1)
-    const target = this.orbit.target.setFromMatrixPosition(bone.matrixWorld)
-    this.camera.position.copy(target).addScaledVector(direction.normalize(), this.size * .42 / Math.min(1, this.camera.aspect))
+    const target = this.orbit.target.setFromMatrixPosition(node.matrixWorld)
+    let distance = this.size * .42
+    if (id === 'prop' && this.state.project.prop) {
+      const box = bounds(this.state.project.prop.parts).applyMatrix4(node.matrixWorld)
+      box.getCenter(target); distance = box.getSize(new Vector3()).length() * 3
+    }
+    this.camera.position.copy(target).addScaledVector(direction.normalize(), distance / Math.min(1, this.camera.aspect))
     this.orbit.update(); this.activeView = 'Perspective'; this.nameView('Perspective'); this.redraw()
   }
   zoom(inward: boolean) {
@@ -267,12 +288,15 @@ export class Viewport {
     const ctx = this.ctx, s = this.state
     ctx.clearRect(0, 0, this.width, this.height)
     this.points = []
-    if (s.fitBones || s.display.skeleton) {
-      const nodes = s.fitBones ?? s.project.bones
-      const matrices = s.fitBones ? worldMatrices(s.fitBones) : this.actor.bones.map(b => b.matrixWorld)
+    if (s.previewBones || (s.display.skeleton && !s.soloProp)) {
+      const nodes = s.previewBones ?? s.project.bones
+      const matrices = s.previewBones ? worldMatrices(s.previewBones) : this.actor.bones.map(b => b.matrixWorld)
       this.points = matrices.map(m => projectToCanvas(new Vector3().setFromMatrixPosition(m), this.camera, this.width, this.height))
-      const active = s.editingProp ? s.project.prop!.bone : s.selected
-      drawBones(ctx, this.points, nodes, s.fitBones ? -1 : active, this.hover, s.display.labels, s.fitBones ? s.pins : undefined)
+      const active = s.editingProp ? -1 : s.selected
+      ctx.save()
+      if (s.editingProp && !s.playing && s.display.prop && this.hover < 0) ctx.globalAlpha = .38
+      drawBones(ctx, this.points, nodes, s.previewBones ? -1 : active, this.hover, s.display.labels, s.fitBones ? s.pins : undefined, s.chainPlan?.start)
+      ctx.restore()
       if (this.edits && (this.drag || s.tool === 'translate')) {
         const goal = projectToCanvas(this.target.position, this.camera, this.width, this.height)
         const actual = this.points[active]
@@ -281,6 +305,14 @@ export class Viewport {
           ctx.beginPath(); ctx.moveTo(actual.x, actual.y); ctx.lineTo(goal.x, goal.y); ctx.stroke(); ctx.restore()
         }
       }
+    }
+    if ((s.editingProp || this.hoverProp) && !s.playing && s.project.prop && this.actor.socket.visible) {
+      const { min, max } = bounds(s.project.prop.parts), points = []
+      for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
+        const world = new Vector3(x, y, z).applyMatrix4(this.actor.grip.matrixWorld)
+        points.push(projectToCanvas(world, this.camera, this.width, this.height))
+      }
+      if (points.every(p => p.visible)) drawProp(ctx, points, s.editingProp)
     }
     this.axes = drawAxes(ctx, this.camera, this.width)
     if (s.mode === 'Weights' && this.pointer && this.hover < 0) {
@@ -339,28 +371,43 @@ export class Viewport {
     showHeat(this.actor.meshes, this.stroke, s.selected); this.redraw()
     return true
   }
+  private hitProp(point: XY) {
+    if (!this.actor?.socket.visible || !this.state.project.prop || this.state.dialog) return false
+    this.aimRay(point)
+    return this.ray.intersectObjects(this.actor.propMeshes, false).length > 0
+  }
+  private startDrag(id: Channel, point: XY) {
+    const fit = this.state.fitBones
+    const matrix = id === 'prop' ? this.actor!.grip.matrixWorld : fit ? worldMatrices(fit)[id] : this.actor!.bones[id].matrixWorld
+    const target = new Vector3().setFromMatrixPosition(matrix)
+    const plane = new Plane().setFromNormalAndCoplanarPoint(this.camera.getWorldDirection(new Vector3()), target)
+    const hit = this.aimRay(point).intersectPlane(plane, new Vector3())
+    if (hit) this.drag = { id, plane, offset: target.sub(hit), start: point, pin: !!fit }
+  }
   private down = (e: PointerEvent) => {
     const s = this.state
-    if (e.button !== 0 || (s.dialog && !s.fitBones) || this.gizmo.axis || this.drag) return
+    if (e.button !== 0 || (s.dialog && !s.fitBones) || this.drag || this.gizmo.dragging) return
     const point = this.coords(e), axis = this.axes.find(a => distance(a, point) < 10)
+    // Touch has no hover before pointerdown. Give the handles first chance
+    // to take the gesture, just like TransformControls' own pointer listener.
+    if (this.gizmo.object) {
+      this.gizmo.pointerHover({ x: point.x / this.width * 2 - 1, y: 1 - point.y / this.height * 2 } as PointerEvent)
+      if (this.gizmo.axis) return
+    }
     const id = this.hitBone(point)
     if (axis) this.frame(axis.name)
-    else if (s.fitBones || (id >= 0 && !s.playing && !e.altKey)) {
+    else if (!e.altKey && this.hitProp(point)) {
+      // A visible prop takes precedence over the skeleton drawn through it.
+      // Clicking it during playback pauses on the current pose.
+      if (!s.editingProp || s.playing) s.selectProp()
+      else if (s.tool === 'select' || s.tool === 'translate') this.startDrag('prop', point)
+      else return // Orbit without changing the selection.
+    } else if (s.fitBones || (id >= 0 && !s.playing && !e.altKey)) {
       if (id < 0) return
       if (!s.fitBones) s.select(id)
       // Only a dot starts a drag. Clicking the shaft just selects the bone.
-      const draggable = (s.mode === 'Rig' && s.tool === 'select') || (s.locked && s.clip && s.tool !== 'rotate')
-      if (s.fitBones || (draggable && distance(this.points[id], point) < 10)) {
-        const matrix = s.fitBones ? worldMatrices(s.fitBones)[id] : this.actor!.bones[id].matrixWorld
-        const target = new Vector3().setFromMatrixPosition(matrix)
-        const plane = new Plane().setFromNormalAndCoplanarPoint(this.camera.getWorldDirection(new Vector3()), target)
-        const hit = this.aimRay(point).intersectPlane(plane, new Vector3())
-        if (hit) this.drag = { id, plane, offset: target.sub(hit), start: point, pin: !!s.fitBones }
-      }
-    } else if (s.mode === 'Animate' && s.project.prop && s.display.prop && !s.playing && !s.editingProp && this.actor) {
-      this.aimRay(point)
-      if (!this.ray.intersectObjects(this.actor.propMeshes, false).length) return
-      s.selectProp()
+      const draggable = (s.mode === 'Rig' && s.tool === 'select') || (s.locked && s.clip && s.tool !== 'rotate' && !chainRoot(s.project.bones, id))
+      if (s.fitBones || (draggable && distance(this.points[id], point) < 10)) this.startDrag(id, point)
     } else if (s.mode !== 'Weights' || !this.brush(point,e)) return
     e.stopImmediatePropagation()
     if (this.stroke || this.drag) this.renderer.domElement.setPointerCapture(e.pointerId)
@@ -370,9 +417,12 @@ export class Viewport {
     if (this.drag) {
       const { id, plane, offset, start, pin } = this.drag
       const pos = this.aimRay(point).intersectPlane(plane, new Vector3())
-      if (pos && (pin || this.edits || this.drag.rest || distance(point, start) > 3)) {
+      if (pos && (pin || this.moved || this.edits || this.drag.rest || distance(point, start) > 3)) {
         pos.add(offset)
-        if (pin) this.state.pinJoint(id, pos.toArray())
+        if (id === 'prop') {
+          const { socket, grip } = this.actor!
+          grip.position.copy(socket.worldToLocal(pos)); this.moved = true; this.redraw()
+        } else if (pin) this.state.pinJoint(id, pos.toArray())
         else if (this.state.mode === 'Rig') {
           // Preview the rest edit (including mirror and fixed children)
           // without touching history or any animation until pointer-up.
@@ -395,15 +445,22 @@ export class Viewport {
       e.stopImmediatePropagation(); return
     }
     this.pointer = point
-    const id = e.buttons || this.state.playing || this.gizmo.axis ? -1 : this.hitBone(point)
-    const cursor = id >= 0 || this.axes.some(a => distance(a,point) < 10) ? 'pointer' : this.state.mode === 'Weights' ? 'crosshair' : e.buttons ? 'grabbing' : 'default'
+    const hover = !e.buttons && !this.state.playing && !this.gizmo.axis && !this.state.chainPlan
+    const prop = hover && !e.altKey && this.hitProp(point)
+    const id = !hover || prop ? -1 : this.hitBone(point)
+    const cursor = prop && this.state.editingProp && (this.state.tool === 'select' || this.state.tool === 'translate') ? 'grab'
+      : prop || id >= 0 || this.axes.some(a => distance(a,point) < 10) ? 'pointer'
+      : this.state.mode === 'Weights' ? 'crosshair' : e.buttons ? 'grabbing' : 'default'
     this.renderer.domElement.style.cursor = cursor
-    if (id !== this.hover || this.state.mode === 'Weights') { this.hover = id; this.overlay() }
+    if (id !== this.hover || prop !== this.hoverProp || this.state.mode === 'Weights') {
+      this.hover = id; this.hoverProp = prop; this.overlay()
+    }
   }
   private up = (e: PointerEvent) => {
     if (this.drag) {
       if (e.type === 'pointerup') {
-        if (this.drag.rest) this.state.update({ ...this.state.project, bones: this.drag.rest })
+        if (this.drag.id === 'prop' && this.moved) this.state.transform(localOf(this.actor!.grip), 'position')
+        else if (this.drag.rest) this.state.update({ ...this.state.project, bones: this.drag.rest })
         else if (this.edits) this.state.commitPose(this.edits, this.state.bone.parent < 0 ? 'position' : 'rotation')
       }
       this.finishDrag(); e.stopImmediatePropagation(); return
@@ -418,7 +475,7 @@ export class Viewport {
     }
     this.stroke = undefined; e.stopImmediatePropagation()
   }
-  private leave = () => { this.hover = -1; this.pointer = undefined; this.overlay() }
+  private leave = () => { this.hover = -1; this.hoverProp = false; this.pointer = undefined; this.overlay() }
   dispose() {
     const canvas = this.renderer.domElement
     canvas.removeEventListener('pointerdown', this.down, true); canvas.removeEventListener('pointermove', this.move, true)

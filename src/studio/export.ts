@@ -1,27 +1,27 @@
 import { AnimationClip, Group, QuaternionKeyframeTrack, VectorKeyframeTrack } from 'three'
 import { FPS, applyDelta } from './rig'
-import type { Joint, Motion, Project } from './rig'
+import type { Joint, Key, Motion, Project, Transform } from './rig'
 import { assemble } from './scene'
 import { resolvedKeys } from './motion'
 
 export type Format = 'glb' | 'gltf' | 'fbx'
 export type Include = 'all' | 'current' | 'none'
-export function toClip(bones: Joint[], clip: Motion) {
-  const tracks = Object.keys(clip.tracks).flatMap(id => {
-    const keys = resolvedKeys(clip, Number(id))
+export function toClip(bones: Joint[], clip: Motion, gripName?: string) {
+  function channels(name: string, keys: Key[], rest?: Transform) {
     if (!keys.length) return []
-    const b = bones[Number(id)]
-    const samples = keys.map(k => ({ t: k.frame / FPS, ...applyDelta(b, k) }))
+    const samples = keys.map(k => ({ t: k.frame / FPS, ...(rest ? applyDelta(rest, k) : k) }))
     // Include endpoints even for sparse tracks: glTF derives duration from keys.
     if (samples[0].t !== 0) samples.unshift({ ...samples[0], t: 0 })
     if (samples.at(-1)!.t < clip.frames / FPS) samples.push({ ...samples.at(-1)!, t: clip.frames / FPS })
     const times = samples.map(k => k.t)
     return [
-      new VectorKeyframeTrack(`${b.name}.position`, times, samples.flatMap(k => k.position)),
-      new QuaternionKeyframeTrack(`${b.name}.quaternion`, times, samples.flatMap(k => k.rotation)),
-      new VectorKeyframeTrack(`${b.name}.scale`, times, samples.flatMap(k => k.scale)),
+      new VectorKeyframeTrack(`${name}.position`, times, samples.flatMap(k => k.position)),
+      new QuaternionKeyframeTrack(`${name}.quaternion`, times, samples.flatMap(k => k.rotation)),
+      new VectorKeyframeTrack(`${name}.scale`, times, samples.flatMap(k => k.scale)),
     ]
-  })
+  }
+  const tracks = Object.keys(clip.tracks).flatMap(id => channels(bones[+id].name, resolvedKeys(clip, +id), bones[+id]))
+  if (gripName && clip.propKeys) tracks.push(...channels(gripName, clip.propKeys))
   const animation = new AnimationClip(clip.name, clip.frames / FPS, tracks)
   // The glTF channels above play on their own. Optional animation extras let
   // Rigflow separate the author's sparse keys from the original motion again.
@@ -31,14 +31,15 @@ export function toClip(bones: Joint[], clip: Motion) {
   if (clip.poseMode !== undefined || layers.length) {
     animation.userData.rigflowPoses = { version: 1, frames: clip.frames, enabled: !!clip.poseMode, layers }
   }
+  if (gripName && clip.propKeys) animation.userData.rigflowPropKeys = clip.propKeys.map(k => k.frame)
   return animation
 }
 export async function exportFile(project: Project, format: Format, include: Include, index: number) {
   const selection = include === 'none' ? [] : include === 'all' ? project.clips : project.clips.slice(index, index + 1)
-  const animations = selection.map(c => toClip(project.bones, c)).filter(c => c.tracks.length)
-  if (include === 'current' && !animations.length) throw new Error('Add a key to this clip before exporting it.')
   const character = assemble(project)
   try {
+    const animations = selection.map(c => toClip(project.bones, c, project.prop && character.grip.name)).filter(c => c.tracks.length)
+    if (include === 'current' && !animations.length) throw new Error('Add a key to this clip before exporting it.')
     if (format === 'fbx') {
       const { FBXExporter } = await import('@comfyorg/fbx-exporter-three')
       const bytes = await new FBXExporter().parseAsync(character.root, {
