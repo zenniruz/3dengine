@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BufferAttribute, Vector3, TextureLoader, SRGBColorSpace } from 'three'
+import { BufferAttribute, CanvasTexture, Color, Vector3, SRGBColorSpace } from 'three'
 import { matrix, unpack, worldMatrices } from './studio/rig'
 import { atlas } from './studio/atlas'
 import { editRest, extendBone, insertBone, removeBone, replaceProp, resizedBone } from './studio/edit'
@@ -207,35 +207,79 @@ export function useStudio() {
   function updateClip(next: Motion) {
     update({ ...project, clips: project.clips.map((c, i) => i === clipIndex ? next : c) })
   }
-  function projectImage(partIndex: number, source: string, view: 'front' | 'side' | 'top', scale: number, offsetX: number, offsetY: number) {
-    const part = project.parts[partIndex]
-    if (!part || !source) return
-    const geometry = part.geometry.clone()
-    const position = geometry.getAttribute('position')
-    if (!position) return
-    geometry.computeBoundingBox()
-    const box = geometry.boundingBox!
-    const axes: [number, number] = view === 'front' ? [0, 1] : view === 'side' ? [2, 1] : [0, 2]
-    const min = [box.min.getComponent(axes[0]), box.min.getComponent(axes[1])]
-    const span = [box.max.getComponent(axes[0]) - min[0] || 1, box.max.getComponent(axes[1]) - min[1] || 1]
-    const uv = new Float32Array(position.count * 2)
-    for (let i = 0; i < position.count; i++) {
-      uv[i * 2] = (position.getX(i) - min[0]) / span[0] / scale + .5 - .5 / scale + offsetX
-      uv[i * 2 + 1] = 1 - (position.getComponent(i, axes[1]) - min[1]) / span[1] / scale - .5 + .5 / scale + offsetY
+  async function projectImage(target: string, sources: Partial<Record<'front' | 'back' | 'left' | 'right' | 'top' | 'bottom', string>>, scale: number, offsetX: number, offsetY: number) {
+    const isProp = target.startsWith('prop:')
+    const partIndex = Number(target.split(':')[1] ?? 0)
+    const sourceParts = isProp ? project.prop?.parts : project.parts
+    const part = sourceParts?.[partIndex]
+    const names = ['front', 'back', 'left', 'right', 'top', 'bottom'] as const
+    const urls = names.map(name => sources[name] || Object.values(sources)[0]).filter((url): url is string => !!url)
+    if (!part || !urls.length) return
+    try {
+      const images = await Promise.all(names.map(async name => {
+        const image = new Image()
+        image.src = sources[name] || Object.values(sources)[0]!
+        await image.decode()
+        return image
+      }))
+      const tile = 1024, canvas = document.createElement('canvas')
+      canvas.width = tile * 3; canvas.height = tile * 2
+      const context = canvas.getContext('2d')!
+      images.forEach((image, index) => context.drawImage(image, index % 3 * tile, Math.floor(index / 3) * tile, tile, tile))
+      const texture = new CanvasTexture(canvas)
+      texture.colorSpace = SRGBColorSpace
+      texture.flipY = true
+      const geometry = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone()
+      const position = geometry.getAttribute('position')
+      if (!position) return
+      geometry.computeBoundingBox()
+      const box = geometry.boundingBox!
+      const min = [box.min.x, box.min.y, box.min.z], span = [box.max.x - box.min.x || 1, box.max.y - box.min.y || 1, box.max.z - box.min.z || 1]
+      const uv = new Float32Array(position.count * 2)
+      const atlasTile = { front: 0, back: 1, left: 2, right: 3, top: 4, bottom: 5 } as const
+      for (let start = 0; start < position.count; start += 3) {
+        const a = new Vector3(position.getX(start), position.getY(start), position.getZ(start))
+        const b = new Vector3(position.getX(start + 1), position.getY(start + 1), position.getZ(start + 1))
+        const c = new Vector3(position.getX(start + 2), position.getY(start + 2), position.getZ(start + 2))
+        const normal = b.sub(a).cross(c.sub(a)).normalize()
+        const axis = normal.x * normal.x > normal.y * normal.y && normal.x * normal.x > normal.z * normal.z ? 0
+          : normal.y * normal.y > normal.z * normal.z ? 1 : 2
+        const view = axis === 2 ? (normal.z >= 0 ? 'front' : 'back')
+          : axis === 0 ? (normal.x >= 0 ? 'right' : 'left') : (normal.y >= 0 ? 'top' : 'bottom')
+        const tileIndex = atlasTile[view], col = tileIndex % 3, row = Math.floor(tileIndex / 3)
+        for (let j = 0; j < 3; j++) {
+          const i = start + j
+          const xNorm = (position.getX(i) - min[0]) / span[0]
+          const zNorm = (position.getZ(i) - min[2]) / span[2]
+          const normX = view === 'back' || view === 'right' ? 1 - (view === 'back' ? xNorm : zNorm)
+            : view === 'left' ? zNorm : xNorm
+          const normY = view === 'top' ? 1 - zNorm : view === 'bottom' ? zNorm
+            : (position.getY(i) - min[1]) / span[1]
+          const px = limit(normX / scale + .5 - .5 / scale + offsetX, .001, .999)
+          const py = limit(1 - (normY / scale + .5 - .5 / scale + offsetY), .001, .999)
+          uv[i * 2] = (col + px) / 3
+          uv[i * 2 + 1] = 1 - (row + py) / 2
+        }
+      }
+      geometry.setAttribute('uv', new BufferAttribute(uv, 2))
+      const materials = (Array.isArray(part.material) ? part.material : [part.material]).map(material => {
+        const copy = material.clone() as typeof material & { map?: import('three').Texture | null }
+        copy.map = texture
+        const lit = copy as unknown as { color?: Color; emissive?: Color; emissiveIntensity?: number }
+        if (lit.color instanceof Color) lit.color.set(0xffffff)
+        if (lit.emissive instanceof Color) {
+          lit.emissive.set(0xffffff)
+          lit.emissiveIntensity = Math.max(lit.emissiveIntensity ?? 0, .2)
+        }
+        copy.needsUpdate = true
+        return copy
+      })
+      const nextParts = [...sourceParts]
+      nextParts[partIndex] = { ...part, geometry, material: Array.isArray(part.material) ? materials : materials[0] }
+      update(isProp && project.prop ? { ...project, prop: { ...project.prop, parts: nextParts } } : { ...project, parts: nextParts })
+    } catch (error) {
+      notify(`Could not load projection image: ${error instanceof Error ? error.message : 'invalid image'}`)
     }
-    geometry.setAttribute('uv', new BufferAttribute(uv, 2))
-    const texture = new TextureLoader().load(source)
-    texture.colorSpace = SRGBColorSpace
-    texture.flipY = true
-    texture.needsUpdate = true
-    const materials = (Array.isArray(part.material) ? part.material : [part.material]).map(material => {
-      const copy = material.clone() as typeof material & { map?: import('three').Texture | null }
-      copy.map = texture; copy.needsUpdate = true
-      return copy
-    })
-    const nextParts = [...project.parts]
-    nextParts[partIndex] = { ...part, geometry, material: Array.isArray(part.material) ? materials : materials[0] }
-    update({ ...project, parts: nextParts })
   }
   function selectClip(index: number) {
     if (!project.clips[index]) return

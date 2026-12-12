@@ -31,6 +31,21 @@ export function Timeline({ s }: { s: Studio }) {
   if (s.project.prop) ids.unshift('prop')
   const active = s.editingProp ? 'prop' : s.selected
   const keysFor = (id: Channel) => id === 'prop' ? clip?.propKeys : clip?.tracks[id]
+  function duplicateSelectedKey() {
+    if (!selectedKey || !clip) return
+    const keys = keysFor(selectedKey.id) ?? []
+    const occupied = new Set(keys.map(key => key.frame))
+    let destination = -1
+    for (let distance = 1; distance <= length; distance++) {
+      const after = selectedKey.frame + distance, before = selectedKey.frame - distance
+      if (after <= length && !occupied.has(after)) { destination = after; break }
+      if (before >= 0 && !occupied.has(before)) { destination = before; break }
+    }
+    if (destination >= 0) {
+      s.duplicateKey(selectedKey.id, selectedKey.frame, destination)
+      setSelectedKey({ id: selectedKey.id, frame: destination })
+    }
+  }
   const dense = (id: Channel) => (id !== 'prop' && ids.length > 60 && !clip?.layers?.[id]) || (keysFor(id)?.length ?? 0) > 60
   function locate(e: PointerEvent) {
     const r = ruler.current!.getBoundingClientRect()
@@ -97,7 +112,7 @@ export function Timeline({ s }: { s: Studio }) {
           <DiamondPlus size={16}/><span>Keyframe</span></button>
         {selectedKey && (selectedKey.id === 'prop' ? clip?.propKeys : clip?.tracks[selectedKey.id])?.some(k => k.frame === selectedKey.frame) && <>
           <IconButton icon={Trash2} label="Remove selected keyframe" onClick={() => { s.removeKeyAt(selectedKey.id, selectedKey.frame); setSelectedKey(null) }} />
-          <IconButton icon={Copy} label="Duplicate selected keyframe to current frame" disabled={frame === selectedKey.frame} onClick={() => s.duplicateKey(selectedKey.id, selectedKey.frame, frame)} />
+          <IconButton icon={Copy} label="Duplicate selected keyframe to adjacent frame" disabled={(keysFor(selectedKey.id)?.length ?? 0) >= length + 1} onClick={duplicateSelectedKey} />
           <IconButton icon={MoveRight} label="Move selected keyframe to current frame" disabled={frame === selectedKey.frame} onClick={() => { s.moveKey(selectedKey.id, selectedKey.frame, frame); setSelectedKey({ id: selectedKey.id, frame }) }} />
         </>}
         <IconButton icon={s.compactTimeline ? ChevronUp : ChevronDown} label={s.compactTimeline ? 'Expand timeline' : 'Collapse timeline'} onClick={() => s.setCompactTimeline(!s.compactTimeline)} />

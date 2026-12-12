@@ -199,35 +199,38 @@ function Weights({ s }: { s: Studio }) {
   </>
 }
 function ImageProjection({ s }: { s: Studio }) {
-  const [source, setSource] = useState('')
-  const [part, setPart] = useState(0)
-  const [view, setView] = useState<'front' | 'side' | 'top'>('front')
+  type View = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom'
+  const [sources, setSources] = useState<Partial<Record<View, string>>>({})
+  const [target, setTarget] = useState('')
   const [scale, setScale] = useState(1)
   const [x, setX] = useState(0)
   const [y, setY] = useState(0)
+  const views: [View, string][] = [['front','Front (T-pose)'], ['back','Back'], ['left','Left side'], ['right','Right side'], ['top','Top'], ['bottom','Bottom']]
+  function upload(view: View, file?: File) {
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => setSources(old => ({ ...old, [view]: String(reader.result ?? '') }))
+    reader.readAsDataURL(file)
+  }
+  const hasImage = Object.values(sources).some(Boolean)
   return <Section title="Image texturing">
-    <label className="button wide" style={{ cursor: 'pointer' }}><FileUp size={15}/> Upload image
-      <input aria-label="Upload texture image" type="file" accept="image/*" hidden onChange={event => {
-        const file = event.currentTarget.files?.[0]
-        if (!file) return
-        const reader = new FileReader()
-        reader.onload = () => setSource(String(reader.result ?? ''))
-        reader.readAsDataURL(file)
-      }} />
-    </label>
-    {source && <>
-      <div className="inline-field">Target mesh<Select label="Target mesh" value={part} onChange={value => setPart(Number(value))}>
-        {s.project.parts.map((item, index) => <option key={index} value={index}>{item.name}</option>)}
-      </Select></div>
-      <div className="inline-field">Projection view<Select label="Projection view" value={view} onChange={value => setView(value as typeof view)}>
-        <option value="front">Front</option><option value="side">Side</option><option value="top">Top</option>
+    <p className="muted">Upload matching views. A front T-pose and back view provide the best coverage; other views fill the remaining surfaces.</p>
+    <div className="projection-uploads">{views.map(([view, label]) => <label key={view} className="button" style={{ cursor: 'pointer' }}>
+      <FileUp size={14}/>{label}{sources[view] ? ' ✓' : ''}
+      <input aria-label={`Upload ${label} image`} type="file" accept="image/*" hidden onChange={event => upload(view, event.currentTarget.files?.[0])}/>
+    </label>)}</div>
+    {hasImage && <>
+      <div className="inline-field">Target mesh<Select label="Target mesh" value={target} onChange={value => setTarget(String(value))}>
+        <option value="">Choose a specific mesh…</option>
+        <optgroup label="Character">{s.project.parts.map((item, index) => <option key={`mesh:${index}`} value={`mesh:${index}`}>{item.name}</option>)}</optgroup>
+        {s.project.prop && <optgroup label="Held prop">{s.project.prop.parts.map((item, index) => <option key={`prop:${index}`} value={`prop:${index}`}>{item.name}</option>)}</optgroup>}
       </Select></div>
       <div className="inline-field">Scale <Field label="Projection scale" value={scale} min={.1} max={10} step={.1} decimals={1} onCommit={setScale}/></div>
       <div className="inline-field">Horizontal offset <Field label="Horizontal projection offset" value={x} min={-1} max={1} step={.02} decimals={2} onCommit={setX}/></div>
       <div className="inline-field">Vertical offset <Field label="Vertical projection offset" value={y} min={-1} max={1} step={.02} decimals={2} onCommit={setY}/></div>
-      <button className="button wide accent-outline" disabled={!s.project.parts.length} onClick={() => s.projectImage(part, source, view, scale, x, y)}>
-        <ImagePlus size={15}/> Apply image projection</button>
-      <p className="muted">Projects onto the selected mesh and writes projection UVs with the image material, which is included in GLB/glTF export. A single view cannot texture hidden surfaces; applying again replaces that mesh’s current material mapping.</p>
+      <button className="button wide accent-outline" disabled={!target || (!s.project.parts.length && !s.project.prop?.parts.length)}
+        onClick={() => void s.projectImage(target, sources, scale, x, y)}><ImagePlus size={15}/> Project and bake views</button>
+      <p className="muted">Faces map to atlas tiles by direction. Missing views reuse the first uploaded image. Textures export with GLB/glTF. Best results require aligned, orthographic T-pose photos; perspective photos cannot guarantee a perfect fit. Select the exact character or held-prop mesh to avoid applying an image to the wrong object.</p>
     </>}
   </Section>
 }

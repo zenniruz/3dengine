@@ -112,7 +112,7 @@ Props start **free in the scene**. When importing one, **Start near** is only an
 
 ### Image texturing
 
-In the Inspector, open **Image texturing**, upload an image, choose a mesh and a front, side, or top projection, then adjust scale and offsets and apply it. The app writes projection UVs onto that mesh and assigns the uploaded image as its material texture, so the image is carried into GLB/glTF export without AI or an external service. This is a single-view projection, not a multi-view atlas: opposite or occluded surfaces may share the projection and will not receive independent detail. Applying another projection replaces that mesh's current image mapping.
+In the Inspector, open **Image texturing**, upload matching front/back/side/top/bottom images, explicitly choose the target character or held-prop mesh, adjust scale and offsets, then **Project and bake views**. The app creates a directional projection atlas and assigns it to the chosen mesh; GLB/glTF export includes the texture. Missing directions reuse the first uploaded image. Aligned orthographic T-pose photos produce the best results; perspective images and mismatched poses cannot be guaranteed to fit exactly. Uploading images does not generate missing views.
 
 ### 6. Export
 
