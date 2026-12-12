@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { BufferAttribute, CanvasTexture, Color, Texture, TextureLoader, Vector3, SRGBColorSpace } from 'three'
+import { Color, Texture, Vector3 } from 'three'
 import { matrix, unpack, worldMatrices } from './studio/rig'
 import { atlas } from './studio/atlas'
+import { bakeProjection } from './studio/texture'
 import { editRest, extendBone, insertBone, removeBone, replaceProp, resizedBone } from './studio/edit'
 import { addFingerChains } from './studio/fingers'
 import type { FingerOptions } from './studio/fingers'
@@ -207,67 +208,39 @@ export function useStudio() {
   function updateClip(next: Motion) {
     update({ ...project, clips: project.clips.map((c, i) => i === clipIndex ? next : c) })
   }
-  async function projectImage(target: string, sources: Partial<Record<'front' | 'back' | 'left' | 'right' | 'top' | 'bottom', string>>, scale: number, offsetX: number, offsetY: number) {
+  function downloadTexture(target: string) {
+    const isProp = target.startsWith('prop:'), index = Number(target.split(':')[1] ?? 0)
+    const part = (isProp ? project.prop?.parts : project.parts)?.[index]
+    if (!part) return
+    const materials = Array.isArray(part.material) ? part.material : [part.material]
+    const image = (materials[0] as typeof materials[number] & { map?: import('three').Texture | null }).map?.image
+    if (!(image instanceof HTMLCanvasElement)) { notify('Apply the texture first.'); return }
+    image.toBlob(blob => {
+      if (!blob) { notify('Could not encode texture PNG.'); return }
+      const url = URL.createObjectURL(blob), link = document.createElement('a')
+      link.href = url; link.download = `${part.name.replace(/[^a-z0-9-_]+/gi,'_')}_texture.png`; link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }, 'image/png')
+  }
+  async function projectImage(target: string, sources: Partial<Record<'front' | 'back', string>>, scale: number, offsetX: number, offsetY: number, size = 1024, sharpness = .7, frontFlip = false) {
     const isProp = target.startsWith('prop:')
     const partIndex = Number(target.split(':')[1] ?? 0)
     const sourceParts = isProp ? project.prop?.parts : project.parts
     const part = sourceParts?.[partIndex]
-    const names = ['front', 'back', 'left', 'right', 'top', 'bottom'] as const
-    const uploaded = names.filter(name => !!sources[name])
-    if (!part || !uploaded.length) return
+    const frontSrc = sources.front ?? Object.values(sources).find((v): v is string => !!v)
+    const backSrc = sources.back
+    if (!part || !frontSrc) return
     try {
-      const images = await Promise.all(names.map(async name => {
-        const image = new Image()
-        image.src = sources[name] || sources[uploaded[0]]!
-        await image.decode()
-        return image
-      }))
-      const isSingleView = uploaded.length === 1
-      let texture: Texture
-      if (isSingleView) texture = await new TextureLoader().loadAsync(sources[uploaded[0]]!)
-      else {
-        const tile = 1024, canvas = document.createElement('canvas')
-        canvas.width = tile * 3; canvas.height = tile * 2
-        const context = canvas.getContext('2d')!
-        images.forEach((image, index) => context.drawImage(image, index % 3 * tile, Math.floor(index / 3) * tile, tile, tile))
-        texture = new CanvasTexture(canvas)
+      const readImage = async (src: string) => {
+        const image = new Image(); image.src = src; await image.decode(); return image
       }
-      texture.colorSpace = SRGBColorSpace
-      texture.flipY = true
+      const front = await readImage(frontSrc), back = backSrc ? await readImage(backSrc) : undefined
       const originalIndex = part.geometry.index
-      const geometry = originalIndex ? part.geometry.toNonIndexed() : part.geometry.clone()
-      const position = geometry.getAttribute('position')
-      if (!position) return
-      geometry.computeBoundingBox()
-      const box = geometry.boundingBox!
-      const min = [box.min.x, box.min.y, box.min.z], span = [box.max.x - box.min.x || 1, box.max.y - box.min.y || 1, box.max.z - box.min.z || 1]
-      const uv = new Float32Array(position.count * 2)
-      const atlasTile = { front: 0, back: 1, left: 2, right: 3, top: 4, bottom: 5 } as const
-      for (let start = 0; start < position.count; start += 3) {
-        const a = new Vector3(position.getX(start), position.getY(start), position.getZ(start))
-        const b = new Vector3(position.getX(start + 1), position.getY(start + 1), position.getZ(start + 1))
-        const c = new Vector3(position.getX(start + 2), position.getY(start + 2), position.getZ(start + 2))
-        const normal = b.sub(a).cross(c.sub(a)).normalize()
-        const axis = normal.x * normal.x > normal.y * normal.y && normal.x * normal.x > normal.z * normal.z ? 0
-          : normal.y * normal.y > normal.z * normal.z ? 1 : 2
-        const view = axis === 2 ? (normal.z >= 0 ? 'front' : 'back')
-          : axis === 0 ? (normal.x >= 0 ? 'right' : 'left') : (normal.y >= 0 ? 'top' : 'bottom')
-        const tileIndex = atlasTile[view], col = tileIndex % 3, row = Math.floor(tileIndex / 3)
-        for (let j = 0; j < 3; j++) {
-          const i = start + j
-          const xNorm = (position.getX(i) - min[0]) / span[0]
-          const zNorm = (position.getZ(i) - min[2]) / span[2]
-          const normX = view === 'back' || view === 'right' ? 1 - (view === 'back' ? xNorm : zNorm)
-            : view === 'left' ? zNorm : xNorm
-          const normY = view === 'top' ? 1 - zNorm : view === 'bottom' ? zNorm
-            : (position.getY(i) - min[1]) / span[1]
-          const px = limit(normX / scale + .5 - .5 / scale + offsetX, .001, .999)
-          const py = limit(1 - (normY / scale + .5 - .5 / scale + offsetY), .001, .999)
-          uv[i * 2] = isSingleView ? px : (col + px) / 3
-          uv[i * 2 + 1] = isSingleView ? py : 1 - (row + py) / 2
-        }
-      }
-      geometry.setAttribute('uv', new BufferAttribute(uv, 2))
+      const baked = bakeProjection(part.geometry, front, back, {
+        size, sharpness, frontCrop: [0,1,0,1], backCrop: [0,1,0,1], frontFlip,
+        scale, offsetX, offsetY,
+      })
+      const geometry = baked.geometry, texture = baked.texture
       const materials = (Array.isArray(part.material) ? part.material : [part.material]).map(material => {
         const copy = material.clone() as typeof material & { map?: import('three').Texture | null }
         copy.map = texture
@@ -644,7 +617,7 @@ export function useStudio() {
     })
   }
   return { project, update, mode, switchMode, tool, selectTool, selected, select, bone, pose, clip, clipIndex, selectClip,
-    frame, playing, loop, setLoop, speed, setSpeed, togglePlay, scrub, key, moveKey, duplicateKey, removeKeyAt, projectImage, updateClip, addClip, createClip, deleteClip,
+    frame, playing, loop, setLoop, speed, setSpeed, togglePlay, scrub, key, moveKey, duplicateKey, removeKeyAt, projectImage, downloadTexture, updateClip, addClip, createClip, deleteClip,
     display, toggleDisplay, brush, setBrush, picked, setPicked, mirror, setMirror, keepChildren, setKeepChildren,
     previewBones, chainOptions, setChainOptions, chainPlan, startChains, createChains, linkChains, setLinkChains, arc, pinned,
     fit, setFit, fitBones, pins, pairPins, setPairPins, pinJoint, clearPins: () => setPins(new Map()),

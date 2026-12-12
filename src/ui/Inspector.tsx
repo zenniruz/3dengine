@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
-import { Bone, Box, Check, Crosshair, DiamondPlus, Eye, EyeOff, FileUp, ImagePlus, Hand, Link2, Link2Off, Minus, PackagePlus, Pencil, Plus, RotateCcw, SlidersHorizontal, Trash2, WandSparkles, X } from 'lucide-react'
+import { Bone, Box, Check, Crosshair, DiamondPlus, Download, Eye, EyeOff, FileUp, ImagePlus, Hand, Link2, Link2Off, Minus, PackagePlus, Pencil, Plus, RotateCcw, SlidersHorizontal, Trash2, WandSparkles, X } from 'lucide-react'
 import type { Studio } from '../useStudio'
 import { canParent, degrees, mirrorIndex, origin, role, rotation, unpack, worldMatrices } from '../studio/rig'
 import type { Point } from '../studio/rig'
@@ -206,6 +206,9 @@ function ImageProjection({ s }: { s: Studio }) {
   const [scale, setScale] = useState(1)
   const [x, setX] = useState(0)
   const [y, setY] = useState(0)
+  const [resolution, setResolution] = useState(1024)
+  const [sharpness, setSharpness] = useState(.7)
+  const [frontFlip, setFrontFlip] = useState(false)
   const [crop, setCrop] = useState<[number, number, number, number]>([0, 1, 0, 1])
   const cropStart = useRef<[number, number] | null>(null)
   const cropBox = useRef<HTMLDivElement>(null)
@@ -234,7 +237,7 @@ function ImageProjection({ s }: { s: Studio }) {
         crop[1] * image.width - crop[0] * image.width, crop[3] * image.height - crop[2] * image.height, 0, 0, canvas.width, canvas.height)
       images.front = canvas.toDataURL('image/png')
     }
-    if (destination) await s.projectImage(destination, images, scale, x, y)
+    if (destination) await s.projectImage(destination, images, scale, x, y, resolution, sharpness, frontFlip)
   }
   function cropPoint(event: PointerEvent<HTMLDivElement>) {
     const bounds = event.currentTarget.getBoundingClientRect()
@@ -277,8 +280,14 @@ function ImageProjection({ s }: { s: Studio }) {
       <div className="inline-field">Scale <Field label="Projection scale" value={scale} min={.1} max={10} step={.1} decimals={1} onCommit={setScale}/></div>
       <div className="inline-field">Horizontal offset <Field label="Horizontal projection offset" value={x} min={-1} max={1} step={.02} decimals={2} onCommit={setX}/></div>
       <div className="inline-field">Vertical offset <Field label="Vertical projection offset" value={y} min={-1} max={1} step={.02} decimals={2} onCommit={setY}/></div>
+      <Toggle label="Model front faces −Z" value={frontFlip} change={() => setFrontFlip(!frontFlip)} />
+      <div className="inline-field">Atlas size<Select label="Atlas resolution" value={resolution} onChange={value => setResolution(Number(value))}>
+        <option value={1024}>3072 × 2048 · Standard</option><option value={2048}>6144 × 4096 · High detail</option>
+      </Select></div>
+      <Range label="Detail sharpening" value={sharpness} min={0} max={2} change={setSharpness}/>
       <button className="button wide accent-outline" disabled={!target || (!s.project.parts.length && !s.project.prop?.parts.length)}
-        onClick={() => void s.projectImage(target, sources, scale, x, y)}><ImagePlus size={15}/> Apply texture projection</button>
+        onClick={() => void applyTo(target, sources)}><ImagePlus size={15}/> Bake front/back texture</button>
+      <button className="button wide" disabled={!target} onClick={() => s.downloadTexture(target)}><Download size={15}/> Download texture PNG</button>
       <p className="muted">The front image maps onto the model from the front; side and top surfaces are filled from the front/back projection. An optional back image improves rear coverage. A single photo cannot invent details absent from it. T-pose images fit best; the baked texture exports with GLB/glTF.</p>
     </>}
   </Section>
