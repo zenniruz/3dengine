@@ -275,18 +275,22 @@ export function useStudio() {
       const materials = (Array.isArray(part.material) ? part.material : [part.material]).map(material => {
         const copy = material.clone() as typeof material & { map?: import('three').Texture | null }
         copy.map = texture
-        const lit = copy as unknown as { color?: Color; emissive?: Color; emissiveIntensity?: number }
+        const lit = copy as unknown as { color?: Color; emissive?: Color; emissiveMap?: Texture | null; emissiveIntensity?: number; vertexColors?: boolean; toneMapped?: boolean }
         if (lit.color instanceof Color) lit.color.set(0xffffff)
         if (lit.emissive instanceof Color) {
           lit.emissive.set(0xffffff)
-          lit.emissiveIntensity = Math.max(lit.emissiveIntensity ?? 0, .2)
+          lit.emissiveMap = texture
+          lit.emissiveIntensity = Math.max(lit.emissiveIntensity ?? 0, .35)
         }
+        lit.vertexColors = false
+        lit.toneMapped = false
         copy.needsUpdate = true
         return copy
       })
       const nextParts = [...sourceParts]
       nextParts[partIndex] = { ...part, geometry, material: Array.isArray(part.material) ? materials : materials[0] }
       update(isProp && project.prop ? { ...project, prop: { ...project.prop, parts: nextParts } } : { ...project, parts: nextParts })
+      notify(`Texture applied to ${part.name}.`)
     } catch (error) {
       notify(`Could not load projection image: ${error instanceof Error ? error.message : 'invalid image'}`)
     }

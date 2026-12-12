@@ -245,6 +245,8 @@ footer button:hover { color: white; }
 .projection-uploads { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .projection-uploads .button { display: flex; align-items: center; justify-content: flex-start; gap: 6px; min-width: 0; min-height: 34px; height: auto; padding: 6px 8px; white-space: normal; text-align: left; line-height: 1.2; font-size: 11px; overflow-wrap: anywhere; }
 .projection-uploads .button svg { width: 14px; height: 14px; }
+.texture-image-status { display: flex; align-items: center; gap: 9px; color: var(--sub); font-size: 11px; line-height: 1.35; }
+.texture-image-status img { width: 54px; height: 54px; object-fit: contain; background: #17191e; border: 1px solid var(--line); border-radius: 5px; }
 @media (max-width: 1180px) { .projection-uploads { grid-template-columns: 1fr; } }
 .section-body .label-row, .inline-field, .toggle-row, .range > span, .check-row { display: flex; align-items: center; justify-content: space-between; color: var(--label); font-size: 12px; line-height: 1.4; gap: 8px; }
 .section-body .label-row { margin-bottom: 5px; height: 17px; color: #b5bbc8; }

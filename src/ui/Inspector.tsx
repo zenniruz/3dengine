@@ -209,18 +209,30 @@ function ImageProjection({ s }: { s: Studio }) {
   function upload(view: View, file?: File) {
     if (!file) return
     const reader = new FileReader()
-    reader.onload = () => setSources(old => ({ ...old, [view]: String(reader.result ?? '') }))
+    reader.onload = () => {
+      const data = String(reader.result ?? '')
+      const next = { ...sources, [view]: data }
+      setSources(next)
+      if (target) void s.projectImage(target, next, scale, x, y)
+    }
     reader.readAsDataURL(file)
   }
   const hasImage = Object.values(sources).some(Boolean)
   return <Section title="Image texturing">
-    <p className="muted">Upload one image to texture immediately. Add aligned back or side views only when you want extra coverage—multiple images are optional.</p>
+    <p className="muted">Upload one image, choose the target mesh to apply it automatically, then adjust scale or offsets and re-apply. Back and side images are optional.</p>
     <div className="projection-uploads">{views.map(([view, label]) => <label key={view} className="button" style={{ cursor: 'pointer' }}>
       <FileUp size={14}/>{label}{sources[view] ? ' ✓' : ''}
       <input aria-label={`Upload ${label} image`} type="file" accept="image/*" hidden onChange={event => upload(view, event.currentTarget.files?.[0])}/>
     </label>)}</div>
     {hasImage && <>
-      <div className="inline-field">Target mesh<Select label="Target mesh" value={target} onChange={value => setTarget(String(value))}>
+      <div className="texture-image-status">
+        <img src={sources.front ?? Object.values(sources)[0]} alt="Uploaded texture preview" />
+        <span>{Object.keys(sources).filter(key => sources[key as View]).length} view{Object.keys(sources).filter(key => sources[key as View]).length === 1 ? '' : 's'} loaded · single-image projection supported</span>
+      </div>
+      <div className="inline-field">Target mesh<Select label="Target mesh" value={target} onChange={value => {
+        const chosen = String(value); setTarget(chosen)
+        if (chosen && hasImage) void s.projectImage(chosen, sources, scale, x, y)
+      }}>
         <option value="">Choose a specific mesh…</option>
         <optgroup label="Character">{s.project.parts.map((item, index) => <option key={`mesh:${index}`} value={`mesh:${index}`}>{item.name}</option>)}</optgroup>
         {s.project.prop && <optgroup label="Held prop">{s.project.prop.parts.map((item, index) => <option key={`prop:${index}`} value={`prop:${index}`}>{item.name}</option>)}</optgroup>}
