@@ -214,7 +214,7 @@ function ImageProjection({ s }: { s: Studio }) {
   }
   const hasImage = Object.values(sources).some(Boolean)
   return <Section title="Image texturing">
-    <p className="muted">Upload matching views. A front T-pose and back view provide the best coverage; other views fill the remaining surfaces.</p>
+    <p className="muted">Upload one image to texture immediately. Add aligned back or side views only when you want extra coverage—multiple images are optional.</p>
     <div className="projection-uploads">{views.map(([view, label]) => <label key={view} className="button" style={{ cursor: 'pointer' }}>
       <FileUp size={14}/>{label}{sources[view] ? ' ✓' : ''}
       <input aria-label={`Upload ${label} image`} type="file" accept="image/*" hidden onChange={event => upload(view, event.currentTarget.files?.[0])}/>
@@ -229,7 +229,7 @@ function ImageProjection({ s }: { s: Studio }) {
       <div className="inline-field">Horizontal offset <Field label="Horizontal projection offset" value={x} min={-1} max={1} step={.02} decimals={2} onCommit={setX}/></div>
       <div className="inline-field">Vertical offset <Field label="Vertical projection offset" value={y} min={-1} max={1} step={.02} decimals={2} onCommit={setY}/></div>
       <button className="button wide accent-outline" disabled={!target || (!s.project.parts.length && !s.project.prop?.parts.length)}
-        onClick={() => void s.projectImage(target, sources, scale, x, y)}><ImagePlus size={15}/> Project and bake views</button>
+        onClick={() => void s.projectImage(target, sources, scale, x, y)}><ImagePlus size={15}/> Apply texture projection</button>
       <p className="muted">Faces map to atlas tiles by direction. Missing views reuse the first uploaded image. Textures export with GLB/glTF. Best results require aligned, orthographic T-pose photos; perspective photos cannot guarantee a perfect fit. Select the exact character or held-prop mesh to avoid applying an image to the wrong object.</p>
     </>}
   </Section>

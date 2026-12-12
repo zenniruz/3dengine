@@ -242,6 +242,10 @@ footer button:hover { color: white; }
 .section-head > button:first-child { font-weight: 560; flex: 1; justify-content: flex-start; font-size: 12.5px; gap: 6px; height: 100%; }
 .section-head svg { color: var(--sub); }
 .section-body { padding: 0 0 11px; display: grid; gap: 8px; }
+.projection-uploads { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.projection-uploads .button { display: flex; align-items: center; justify-content: flex-start; gap: 6px; min-width: 0; min-height: 34px; height: auto; padding: 6px 8px; white-space: normal; text-align: left; line-height: 1.2; font-size: 11px; overflow-wrap: anywhere; }
+.projection-uploads .button svg { width: 14px; height: 14px; }
+@media (max-width: 1180px) { .projection-uploads { grid-template-columns: 1fr; } }
 .section-body .label-row, .inline-field, .toggle-row, .range > span, .check-row { display: flex; align-items: center; justify-content: space-between; color: var(--label); font-size: 12px; line-height: 1.4; gap: 8px; }
 .section-body .label-row { margin-bottom: 5px; height: 17px; color: #b5bbc8; }
 .label-row .icon-button { width: 21px; height: 21px; }

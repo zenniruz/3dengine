@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BufferAttribute, CanvasTexture, Color, Vector3, SRGBColorSpace } from 'three'
+import { BufferAttribute, CanvasTexture, Color, Texture, Vector3, SRGBColorSpace } from 'three'
 import { matrix, unpack, worldMatrices } from './studio/rig'
 import { atlas } from './studio/atlas'
 import { editRest, extendBone, insertBone, removeBone, replaceProp, resizedBone } from './studio/edit'
@@ -213,23 +213,28 @@ export function useStudio() {
     const sourceParts = isProp ? project.prop?.parts : project.parts
     const part = sourceParts?.[partIndex]
     const names = ['front', 'back', 'left', 'right', 'top', 'bottom'] as const
-    const urls = names.map(name => sources[name] || Object.values(sources)[0]).filter((url): url is string => !!url)
-    if (!part || !urls.length) return
+    const uploaded = names.filter(name => !!sources[name])
+    if (!part || !uploaded.length) return
     try {
       const images = await Promise.all(names.map(async name => {
         const image = new Image()
-        image.src = sources[name] || Object.values(sources)[0]!
+        image.src = sources[name] || sources[uploaded[0]]!
         await image.decode()
         return image
       }))
-      const tile = 1024, canvas = document.createElement('canvas')
-      canvas.width = tile * 3; canvas.height = tile * 2
-      const context = canvas.getContext('2d')!
-      images.forEach((image, index) => context.drawImage(image, index % 3 * tile, Math.floor(index / 3) * tile, tile, tile))
-      const texture = new CanvasTexture(canvas)
+      const isSingleView = uploaded.length === 1
+      let texture: Texture
+      if (isSingleView) texture = new CanvasTexture(images[names.indexOf(uploaded[0])])
+      else {
+        const tile = 1024, canvas = document.createElement('canvas')
+        canvas.width = tile * 3; canvas.height = tile * 2
+        const context = canvas.getContext('2d')!
+        images.forEach((image, index) => context.drawImage(image, index % 3 * tile, Math.floor(index / 3) * tile, tile, tile))
+        texture = new CanvasTexture(canvas)
+      }
       texture.colorSpace = SRGBColorSpace
       texture.flipY = true
-      const geometry = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone()
+      const geometry = !isSingleView && part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone()
       const position = geometry.getAttribute('position')
       if (!position) return
       geometry.computeBoundingBox()
@@ -237,7 +242,12 @@ export function useStudio() {
       const min = [box.min.x, box.min.y, box.min.z], span = [box.max.x - box.min.x || 1, box.max.y - box.min.y || 1, box.max.z - box.min.z || 1]
       const uv = new Float32Array(position.count * 2)
       const atlasTile = { front: 0, back: 1, left: 2, right: 3, top: 4, bottom: 5 } as const
-      for (let start = 0; start < position.count; start += 3) {
+      if (isSingleView) {
+        for (let i = 0; i < position.count; i++) {
+          uv[i * 2] = limit(((position.getX(i) - min[0]) / span[0]) / scale + .5 - .5 / scale + offsetX, 0, 1)
+          uv[i * 2 + 1] = limit(1 - (((position.getY(i) - min[1]) / span[1]) / scale + .5 - .5 / scale + offsetY), 0, 1)
+        }
+      } else for (let start = 0; start < position.count; start += 3) {
         const a = new Vector3(position.getX(start), position.getY(start), position.getZ(start))
         const b = new Vector3(position.getX(start + 1), position.getY(start + 1), position.getZ(start + 1))
         const c = new Vector3(position.getX(start + 2), position.getY(start + 2), position.getZ(start + 2))
