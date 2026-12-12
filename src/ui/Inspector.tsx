@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Bone, Box, Check, Crosshair, DiamondPlus, Eye, EyeOff, FileUp, Hand, Link2, Link2Off, Minus, PackagePlus, Pencil, Plus, RotateCcw, SlidersHorizontal, Trash2, WandSparkles, X } from 'lucide-react'
+import { Bone, Box, Check, Crosshair, DiamondPlus, Eye, EyeOff, FileUp, ImagePlus, Hand, Link2, Link2Off, Minus, PackagePlus, Pencil, Plus, RotateCcw, SlidersHorizontal, Trash2, WandSparkles, X } from 'lucide-react'
 import type { Studio } from '../useStudio'
 import { canParent, degrees, mirrorIndex, origin, role, rotation, unpack, worldMatrices } from '../studio/rig'
 import type { Point } from '../studio/rig'
@@ -198,6 +198,39 @@ function Weights({ s }: { s: Studio }) {
     </Section>
   </>
 }
+function ImageProjection({ s }: { s: Studio }) {
+  const [source, setSource] = useState('')
+  const [part, setPart] = useState(0)
+  const [view, setView] = useState<'front' | 'side' | 'top'>('front')
+  const [scale, setScale] = useState(1)
+  const [x, setX] = useState(0)
+  const [y, setY] = useState(0)
+  return <Section title="Image texturing">
+    <label className="button wide" style={{ cursor: 'pointer' }}><FileUp size={15}/> Upload image
+      <input aria-label="Upload texture image" type="file" accept="image/*" hidden onChange={event => {
+        const file = event.currentTarget.files?.[0]
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = () => setSource(String(reader.result ?? ''))
+        reader.readAsDataURL(file)
+      }} />
+    </label>
+    {source && <>
+      <div className="inline-field">Target mesh<Select label="Target mesh" value={part} onChange={value => setPart(Number(value))}>
+        {s.project.parts.map((item, index) => <option key={index} value={index}>{item.name}</option>)}
+      </Select></div>
+      <div className="inline-field">Projection view<Select label="Projection view" value={view} onChange={value => setView(value as typeof view)}>
+        <option value="front">Front</option><option value="side">Side</option><option value="top">Top</option>
+      </Select></div>
+      <div className="inline-field">Scale <Field label="Projection scale" value={scale} min={.1} max={10} step={.1} decimals={1} onCommit={setScale}/></div>
+      <div className="inline-field">Horizontal offset <Field label="Horizontal projection offset" value={x} min={-1} max={1} step={.02} decimals={2} onCommit={setX}/></div>
+      <div className="inline-field">Vertical offset <Field label="Vertical projection offset" value={y} min={-1} max={1} step={.02} decimals={2} onCommit={setY}/></div>
+      <button className="button wide accent-outline" disabled={!s.project.parts.length} onClick={() => s.projectImage(part, source, view, scale, x, y)}>
+        <ImagePlus size={15}/> Apply image projection</button>
+      <p className="muted">Projects onto the selected mesh and writes projection UVs with the image material, which is included in GLB/glTF export. A single view cannot texture hidden surfaces; applying again replaces that mesh’s current material mapping.</p>
+    </>}
+  </Section>
+}
 export function Inspector({ s }: { s: Studio }) {
   const pair = mirrorIndex(s.project.bones, s.selected)
   return <aside inert={!!s.previewBones || s.connecting} className={`right-panel panel ${s.drawer === 'right' ? 'open' : ''}`} aria-label="Inspector">
@@ -227,6 +260,7 @@ export function Inspector({ s }: { s: Studio }) {
         </Section>}
       </> : <div className="no-bone"><Bone size={26}/><strong>No skeleton</strong><p className="muted">Auto-rig a humanoid or create the first bone of a custom skeleton.</p>
         <button className="button" onClick={() => s.open('add')}>Add root bone</button></div>}
+      <ImageProjection s={s}/>
       <Section title="Viewport">
         {s.project.prop && s.mode !== 'Weights' && <Toggle label="Highlight prop" value={s.display.highlight}
           disabled={!s.display.prop} change={() => s.toggleDisplay('highlight')} />}

@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
 import { Bone, Box, ChevronDown, ChevronUp, Clapperboard, Diamond, DiamondPlus, Film, Layers,
-  Pause, Play, Plus, Repeat2, Settings2, SkipBack, SkipForward, StepBack, StepForward } from 'lucide-react'
+  Pause, Play, Plus, Repeat2, Settings2, SkipBack, SkipForward, StepBack, StepForward, Copy, Trash2, MoveRight } from 'lucide-react'
 import type { Channel, Studio } from '../useStudio'
 import { FPS, limit } from '../studio/rig'
 import type { Key } from '../studio/rig'
@@ -20,6 +20,7 @@ export function Timeline({ s }: { s: Studio }) {
   const ruler = useRef<HTMLDivElement>(null)
   const tracks = useRef<HTMLDivElement>(null)
   const [space, setSpace] = useState(900)
+  const [selectedKey, setSelectedKey] = useState<{id: Channel; frame: number} | null>(null)
   const drag = useRef<{id: Channel; from: number; x: number} | null>(null)
   const length = clip?.frames ?? 72
   const at = (f: number) => `${100 * f / length}%`
@@ -43,6 +44,7 @@ export function Timeline({ s }: { s: Studio }) {
     if (id !== undefined) {
       const channel = id === 'prop' ? id : Number(id)
       s.selectChannel(channel)
+      if (from !== undefined) setSelectedKey({ id: channel, frame: Number(from) })
       if (from !== undefined || (dense(channel) && keysFor(channel)?.some(k => k.frame === next))) {
         if (from !== undefined) next = Number(from)
         drag.current = { id: channel, from: next, x: e.clientX }
@@ -93,6 +95,11 @@ export function Timeline({ s }: { s: Studio }) {
         </Select>
         <button className="button key-button" title="Add keyframe (K)" aria-label="Add keyframe" disabled={!s.bone || !clip} onClick={() => s.key()}>
           <DiamondPlus size={16}/><span>Keyframe</span></button>
+        {selectedKey && (selectedKey.id === 'prop' ? clip?.propKeys : clip?.tracks[selectedKey.id])?.some(k => k.frame === selectedKey.frame) && <>
+          <IconButton icon={Trash2} label="Remove selected keyframe" onClick={() => { s.removeKeyAt(selectedKey.id, selectedKey.frame); setSelectedKey(null) }} />
+          <IconButton icon={Copy} label="Duplicate selected keyframe to current frame" disabled={frame === selectedKey.frame} onClick={() => s.duplicateKey(selectedKey.id, selectedKey.frame, frame)} />
+          <IconButton icon={MoveRight} label="Move selected keyframe to current frame" disabled={frame === selectedKey.frame} onClick={() => { s.moveKey(selectedKey.id, selectedKey.frame, frame); setSelectedKey({ id: selectedKey.id, frame }) }} />
+        </>}
         <IconButton icon={s.compactTimeline ? ChevronUp : ChevronDown} label={s.compactTimeline ? 'Expand timeline' : 'Collapse timeline'} onClick={() => s.setCompactTimeline(!s.compactTimeline)} />
       </div>
     </div>

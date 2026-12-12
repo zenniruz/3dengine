@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Vector3 } from 'three'
+import { BufferAttribute, Vector3, TextureLoader, SRGBColorSpace } from 'three'
 import { matrix, unpack, worldMatrices } from './studio/rig'
 import { atlas } from './studio/atlas'
 import { editRest, extendBone, insertBone, removeBone, replaceProp, resizedBone } from './studio/edit'
@@ -207,6 +207,36 @@ export function useStudio() {
   function updateClip(next: Motion) {
     update({ ...project, clips: project.clips.map((c, i) => i === clipIndex ? next : c) })
   }
+  function projectImage(partIndex: number, source: string, view: 'front' | 'side' | 'top', scale: number, offsetX: number, offsetY: number) {
+    const part = project.parts[partIndex]
+    if (!part || !source) return
+    const geometry = part.geometry.clone()
+    const position = geometry.getAttribute('position')
+    if (!position) return
+    geometry.computeBoundingBox()
+    const box = geometry.boundingBox!
+    const axes: [number, number] = view === 'front' ? [0, 1] : view === 'side' ? [2, 1] : [0, 2]
+    const min = [box.min.getComponent(axes[0]), box.min.getComponent(axes[1])]
+    const span = [box.max.getComponent(axes[0]) - min[0] || 1, box.max.getComponent(axes[1]) - min[1] || 1]
+    const uv = new Float32Array(position.count * 2)
+    for (let i = 0; i < position.count; i++) {
+      uv[i * 2] = (position.getX(i) - min[0]) / span[0] / scale + .5 - .5 / scale + offsetX
+      uv[i * 2 + 1] = 1 - (position.getComponent(i, axes[1]) - min[1]) / span[1] / scale - .5 + .5 / scale + offsetY
+    }
+    geometry.setAttribute('uv', new BufferAttribute(uv, 2))
+    const texture = new TextureLoader().load(source)
+    texture.colorSpace = SRGBColorSpace
+    texture.flipY = true
+    texture.needsUpdate = true
+    const materials = (Array.isArray(part.material) ? part.material : [part.material]).map(material => {
+      const copy = material.clone() as typeof material & { map?: import('three').Texture | null }
+      copy.map = texture; copy.needsUpdate = true
+      return copy
+    })
+    const nextParts = [...project.parts]
+    nextParts[partIndex] = { ...part, geometry, material: Array.isArray(part.material) ? materials : materials[0] }
+    update({ ...project, parts: nextParts })
+  }
   function selectClip(index: number) {
     if (!project.clips[index]) return
     play(false); setMode('Animate'); changeClip(index); moveFrame(0)
@@ -300,6 +330,30 @@ export function useStudio() {
       : keyedGroup(id, from).reduce((c,i) => shiftKey(c, i, from, to), clip))
     selectChannel(id); scrub(to)
   }
+  function removeKeyAt(id: Channel, at: number) {
+    if (!clip) return
+    if (id === 'prop') updateClip(setPropKey(clip, at))
+    else {
+      const ids = keyedGroup(id, at).filter(i => clip.tracks[i]?.some(k => k.frame === at))
+      if (ids.length) updateClip(ids.reduce((c, i) => setKey(c, i, at), clip))
+    }
+  }
+  function duplicateKey(id: Channel, from: number, to: number) {
+    if (!clip || from === to) return
+    const destination = limit(Math.round(to), 0, clip.frames)
+    if (id === 'prop') {
+      const source = clip.propKeys?.find(k => k.frame === from)
+      if (source) updateClip(setPropKey(clip, destination, source))
+    } else {
+      const ids = keyedGroup(id, from)
+      const next = ids.reduce((c, i) => {
+        const source = c.tracks[i]?.find(k => k.frame === from)
+        return source ? setKey(c, i, destination, source) : c
+      }, clip)
+      updateClip(next)
+    }
+    selectChannel(id); scrub(destination)
+  }
   function targetPose(id: number, target: Point) {
     // Dragging a chain must not pivot the hips or chest at its attachment.
     if (chainRoot(project.bones, id)) return new Map<number, Transform>()
@@ -330,7 +384,7 @@ export function useStudio() {
     if (editingProp && project.prop) {
       // Start with a reusable fit. After the first prop key, editing in this
       // clip auto-keys the object, not its parent or the shared grip.
-      if (clip?.propKeys?.length) updateClip(setPropKey(clip, frame, local))
+      if (clip) updateClip(setPropKey(clip, frame, local))
       else update({ ...project, prop: { ...project.prop, grip: local } })
       if (!display.prop) setDisplay(d => ({ ...d, prop: true }))
     } else if (mode === 'Animate') {
@@ -527,7 +581,7 @@ export function useStudio() {
     })
   }
   return { project, update, mode, switchMode, tool, selectTool, selected, select, bone, pose, clip, clipIndex, selectClip,
-    frame, playing, loop, setLoop, speed, setSpeed, togglePlay, scrub, key, moveKey, updateClip, addClip, createClip, deleteClip,
+    frame, playing, loop, setLoop, speed, setSpeed, togglePlay, scrub, key, moveKey, duplicateKey, removeKeyAt, projectImage, updateClip, addClip, createClip, deleteClip,
     display, toggleDisplay, brush, setBrush, picked, setPicked, mirror, setMirror, keepChildren, setKeepChildren,
     previewBones, chainOptions, setChainOptions, chainPlan, startChains, createChains, linkChains, setLinkChains, arc, pinned,
     fit, setFit, fitBones, pins, pairPins, setPairPins, pinJoint, clearPins: () => setPins(new Map()),
