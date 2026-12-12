@@ -242,7 +242,7 @@ function ImageProjection({ s }: { s: Studio }) {
       <div className="inline-field">Vertical offset <Field label="Vertical projection offset" value={y} min={-1} max={1} step={.02} decimals={2} onCommit={setY}/></div>
       <button className="button wide accent-outline" disabled={!target || (!s.project.parts.length && !s.project.prop?.parts.length)}
         onClick={() => void s.projectImage(target, sources, scale, x, y)}><ImagePlus size={15}/> Apply texture projection</button>
-      <p className="muted">Faces map to atlas tiles by direction. Missing views reuse the first uploaded image. Textures export with GLB/glTF. Best results require aligned, orthographic T-pose photos; perspective photos cannot guarantee a perfect fit. Select the exact character or held-prop mesh to avoid applying an image to the wrong object.</p>
+      <p className="muted">A single image is projected independently onto front-, back-, side-, top- and bottom-facing surfaces at its source resolution. More views replace those directions for better matching detail. A single photo cannot invent unseen rear details; it repeats its visible content there. Aligned T-pose images fit best. Textures export with GLB/glTF.</p>
     </>}
   </Section>
 }

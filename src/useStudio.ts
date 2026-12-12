@@ -234,7 +234,7 @@ export function useStudio() {
       }
       texture.colorSpace = SRGBColorSpace
       texture.flipY = true
-      const geometry = !isSingleView && part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone()
+      const geometry = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone()
       const position = geometry.getAttribute('position')
       if (!position) return
       geometry.computeBoundingBox()
@@ -242,12 +242,7 @@ export function useStudio() {
       const min = [box.min.x, box.min.y, box.min.z], span = [box.max.x - box.min.x || 1, box.max.y - box.min.y || 1, box.max.z - box.min.z || 1]
       const uv = new Float32Array(position.count * 2)
       const atlasTile = { front: 0, back: 1, left: 2, right: 3, top: 4, bottom: 5 } as const
-      if (isSingleView) {
-        for (let i = 0; i < position.count; i++) {
-          uv[i * 2] = limit(((position.getX(i) - min[0]) / span[0]) / scale + .5 - .5 / scale + offsetX, 0, 1)
-          uv[i * 2 + 1] = limit(1 - (((position.getY(i) - min[1]) / span[1]) / scale + .5 - .5 / scale + offsetY), 0, 1)
-        }
-      } else for (let start = 0; start < position.count; start += 3) {
+      for (let start = 0; start < position.count; start += 3) {
         const a = new Vector3(position.getX(start), position.getY(start), position.getZ(start))
         const b = new Vector3(position.getX(start + 1), position.getY(start + 1), position.getZ(start + 1))
         const c = new Vector3(position.getX(start + 2), position.getY(start + 2), position.getZ(start + 2))
@@ -267,8 +262,8 @@ export function useStudio() {
             : (position.getY(i) - min[1]) / span[1]
           const px = limit(normX / scale + .5 - .5 / scale + offsetX, .001, .999)
           const py = limit(1 - (normY / scale + .5 - .5 / scale + offsetY), .001, .999)
-          uv[i * 2] = (col + px) / 3
-          uv[i * 2 + 1] = 1 - (row + py) / 2
+          uv[i * 2] = isSingleView ? px : (col + px) / 3
+          uv[i * 2 + 1] = isSingleView ? py : 1 - (row + py) / 2
         }
       }
       geometry.setAttribute('uv', new BufferAttribute(uv, 2))
