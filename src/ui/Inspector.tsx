@@ -1,10 +1,11 @@
-import { useState } from 'react'
-import { Bone, Box, Check, DiamondPlus, Eye, EyeOff, FileUp, Link2, Link2Off, PackagePlus, Pencil, RotateCcw, SlidersHorizontal, Trash2, WandSparkles, X } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Bone, Box, Check, Crosshair, DiamondPlus, Eye, EyeOff, FileUp, Hand, Link2, Link2Off, Minus, PackagePlus, Pencil, Plus, RotateCcw, SlidersHorizontal, Trash2, WandSparkles, X } from 'lucide-react'
 import type { Studio } from '../useStudio'
-import { canParent, degrees, mirrorIndex, origin, rotation, unpack, worldMatrices } from '../studio/rig'
+import { canParent, degrees, mirrorIndex, origin, role, rotation, unpack, worldMatrices } from '../studio/rig'
 import type { Point } from '../studio/rig'
 import { isHoldClip } from '../studio/motion'
 import { limb } from '../studio/pose'
+import { boneLength } from '../studio/edit'
 import { influence } from '../studio/skin'
 import { Field, IconButton, Range, Section, Select, Toggle } from './Controls'
 
@@ -22,6 +23,29 @@ function Name({ s }: { s: Studio }) {
     }} />
     <span className="grow" />
     {s.mode === 'Rig' && <IconButton className="destructive" label="Delete bone" icon={Trash2} size={15} onClick={() => s.open('remove')} />}
+  </div>
+}
+function RigTools({ s }: { s: Studio }) {
+  const { selected, project: { bones, skins } } = s
+  const length = boneLength(bones, selected)
+  const hand = /^hand(_[lr])?$/.test(role(s.bone.name))
+  const weighted = useMemo(() => skins.some(skin => {
+    for (let i = 0; i < skin.joints.length; i++) if (skin.joints[i] === selected && skin.weights[i] > 0) return true
+    return false
+  }), [skins, selected])
+  return <div className="rig-tools">
+    <div className="rig-buttons">
+      <button className="button accent-outline" onClick={s.extend} title="Add a child in this direction (Shift + E)"><Plus size={15}/> Extend bone</button>
+      {hand && <button className="button" onClick={() => s.open('fingers')} title="Add finger chains" aria-label="Add fingers"><Hand size={14}/> Fingers</button>}
+      <IconButton icon={Crosshair} label="Focus joint (.)" onClick={s.focusJoint} />
+    </div>
+    {s.bone.parent >= 0 && <div className="inline-field bone-length" title="Length of the link from the parent to this joint, in meters">
+      Length <small>m</small><span className="grow" />
+      <IconButton icon={Minus} size={14} label="Shorten bone" onClick={() => s.resizeBone(length * .8)} disabled={!length} />
+      <Field label="Bone length" value={length} onCommit={s.resizeBone} min={.0001} step={.001} decimals={4} />
+      <IconButton icon={Plus} size={14} label="Lengthen bone" onClick={() => s.resizeBone(length ? length * 1.25 : .01)} />
+    </div>}
+    {!weighted && <div className="unbound">No weights yet. <button onClick={() => s.switchMode('Weights')}>Paint</button> or <button onClick={() => s.open('bind')}>Auto-weights</button></div>}
   </div>
 }
 function Transforms({ s }: { s: Studio }) {
@@ -46,7 +70,7 @@ function Transforms({ s }: { s: Studio }) {
         next[i] = n
         if (moving) { s.commitPose(s.targetPose(s.selected, next)); return }
         if (type === 'scale' && linked) for (let j = 0; j < 3; j++) next[j] = n * value[j] / value[i]
-        s.transform({ ...local, [type]: type === 'rotation' ? rotation(next) : next })
+        s.transform({ ...local, [type]: type === 'rotation' ? rotation(next) : next }, type)
       }
       return <div key={type} className="transform-row"><div className="label-row">{name}
         {type === 'scale' ? <IconButton size={14} icon={linked ? Link2 : Link2Off} label={linked ? 'Unlink scale axes' : 'Link scale axes'} onClick={() => set(!linked)} />
@@ -57,10 +81,16 @@ function Transforms({ s }: { s: Studio }) {
         </label>)}</div></div>
     })}
     {animate && <>
-      <p className="muted">{!s.locked ? 'Free transforms can stretch the mesh.' : chain ? 'Drag to bend the limb. Reach is limited and all three joints are keyed together.'
+      <p className="muted">{!s.locked ? 'Free transforms can stretch the mesh.' : chain ? 'Drag to bend the limb and key all three joints.'
         : target ? `Move rotates ${s.project.bones[s.bone.parent].name}. Rotate turns the selected joint.`
-        : 'Move the root freely. Drag a hand or foot to bend the limb without stretching.'}</p>
+        : 'Move the root freely. Drag a hand or foot to bend the limb.'}</p>
+      {s.clip && <>
+        <Toggle label="Pose over motion" value={!!s.clip.poseMode} disabled={!editing} change={() => s.updateClip({ ...s.clip, poseMode: !s.clip.poseMode })} />
+        <p className="muted">{s.clip.poseMode ? 'Your first key holds the pose. Add another to blend between poses.' : 'Edit the visible keys directly.'}</p>
+      </>}
       <button className="button wide accent-outline" disabled={!editing} onClick={() => s.key()}><DiamondPlus size={15}/> Add keyframe</button>
+      {s.canRestore && <button className="button wide" disabled={!editing} onClick={s.restoreMotion}>
+        <RotateCcw size={14}/> Restore {chain ? 'limb' : 'bone'} motion</button>}
     </>}
   </Section>
 }
@@ -130,9 +160,10 @@ export function Inspector({ s }: { s: Studio }) {
         {s.project.prop ? <><Box size={14}/>Held prop</> : <><PackagePlus size={15}/>Add prop</>}
       </button>
     </div>}
-    <div className="scroll inspector" key={s.editingProp ? 'grip' : 'joint'}>
+    <div className="scroll inspector" key={s.editingProp ? 'grip' : s.mode}>
       {s.editingProp ? <PropInspector s={s} /> : s.bone ? <>
         <Name key={s.selected} s={s}/>
+        {s.mode === 'Rig' && <RigTools s={s}/>}
         {s.mode === 'Weights' ? <Weights s={s} /> : <Transforms s={s}/>}
         {s.mode !== 'Weights' && <Section title="Bone settings">
           {s.mode === 'Rig' && <div className="inline-field">Parent<Select label="Parent bone" value={s.bone.parent} onChange={v => s.parent(Number(v))}>

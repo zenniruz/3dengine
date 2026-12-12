@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Vector3 } from 'three'
-import { AlertTriangle, Box, Camera, Download, Film, LoaderCircle, PackagePlus, Plus, Trash2, UploadCloud, WandSparkles, X } from 'lucide-react'
+import { AlertTriangle, Box, Camera, Download, Film, Hand, LoaderCircle, PackagePlus, Plus, Trash2, UploadCloud, WandSparkles, X } from 'lucide-react'
 import type { ImportKind, Studio } from '../useStudio'
-import { bounds, counts, FPS, uniqueName } from '../studio/rig'
+import { bounds, counts, FPS, MAX_BONES, mirrorIndex, uniqueName } from '../studio/rig'
 import { demoCamera } from '../studio/camera'
 import { defaultHand } from '../studio/grip'
-import { emptyMotion } from '../studio/motion'
+import { digits, fingerPlan } from '../studio/fingers'
+import type { FingerOptions } from '../studio/fingers'
+import { emptyMotion, retimeMotion } from '../studio/motion'
 import type { Format, Include } from '../studio/export'
 import { IconButton, Range, Select, Toggle } from './Controls'
 
@@ -27,10 +29,12 @@ function Modal({ s, title, children }: { s: Studio; title: string; children: Rea
     </div>
   </dialog>
 }
-function Actions({ s, text, action, danger = false, children }: { s: Studio; text: ReactNode; action: () => void; danger?: boolean; children?: ReactNode }) {
+function Actions({ s, text, action, danger, disabled, children }: {
+  s: Studio; text: ReactNode; action: () => void; danger?: boolean; disabled?: boolean; children?: ReactNode
+}) {
   return <div className="actions">{children}<span className="grow" />
     <button className="button" onClick={() => s.open(null)}>Cancel</button>
-    <button className={`button ${danger ? 'danger' : 'primary'}`} disabled={!!s.busy} onClick={action}>{text}</button>
+    <button className={`button ${danger ? 'danger' : 'primary'}`} disabled={disabled || !!s.busy} onClick={action}>{text}</button>
   </div>
 }
 function ImportDialog({ s, kind }: { s: Studio; kind: ImportKind }) {
@@ -125,22 +129,19 @@ function NameDialog({ s }: { s: Studio }) {
   const [name, rename] = useState(add ? 'Bone' : clip ? clip.name : s.project.name)
   const [frames, duration] = useState(String(clip?.frames ?? 72))
   const [parent, set] = useState(s.selected)
+  const [length, resize] = useState('')
   function submit() {
     if (!name.trim()) return s.notify('Enter a name.')
-    if (add) return s.add(name,parent)
+    if (add) {
+      if (parent >= 0 && length && !(+length >= .0001 && +length <= 1e6)) return s.notify('Enter a length between 0.0001 and 1,000,000.')
+      return s.add(name, parent, length && parent >= 0 ? +length : undefined)
+    }
     if (clip) {
       const n = Math.round(+frames)
       if (!(n >= 1 && n <= 2400)) return s.notify('Duration must be between 1 and 2,400 frames.')
       const title = uniqueName(name, s.project.clips.filter(c => c !== clip).map(c => c.name))
       if (create) return s.createClip(title, n)
-      const tracks = Object.fromEntries(Object.entries(clip.tracks).map(([id,keys]) => {
-        const mapped = new Map(keys.map(k => {
-          const frame = Math.round(k.frame*n/clip.frames)
-          return [frame,{...k,frame}]
-        }))
-        return [id, Array.from(mapped.values())]
-      }))
-      s.updateClip({ name: title, frames: n, tracks })
+      s.updateClip(retimeMotion(clip, title, n))
       s.scrub(0)
     } else s.update({ ...s.project, name: name.trim() })
     s.open(null)
@@ -149,7 +150,9 @@ function NameDialog({ s }: { s: Studio }) {
     <label className="form-label">Name<input maxLength={55} autoFocus value={name} onFocus={e => e.target.select()} onChange={e => rename(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') submit() }}/></label>
     {add && <><label className="form-label">Parent</label><Select label="New bone parent" value={parent} onChange={n => set(+n)}>
       <option value={-1}>None · Root</option>{s.project.bones.map((b,i) => <option key={i} value={i}>{b.name}</option>)}
-    </Select><p className="muted">Use _L and _R suffixes for mirror pairs. Paint or recalculate weights after placement.</p></>}
+    </Select>
+      {parent >= 0 && <label className="inline-field">Length (m)<input aria-label="New bone length" type="number" min={.0001} step={.001} placeholder="Automatic" value={length} onChange={e => resize(e.target.value)} /></label>}
+      <p className="muted">Use _L and _R suffixes for mirror pairs. Paint or recalculate weights after placement.</p></>}
     {clip && <><label className="form-label">Duration (frames)<input type="number" value={frames} onChange={e => duration(e.target.value)} /></label>
       <p className="muted">{create ? '24 frames = 1 second. Pose a bone at any frame to add a key.' : 'Changing duration retimes keys at 24 fps. Keys that move to the same frame are combined.'}</p></>}
     <Actions s={s} text={add ? <><Plus size={16}/> Add bone</> : 'Save'} action={submit}>
@@ -157,11 +160,40 @@ function NameDialog({ s }: { s: Studio }) {
     </Actions>
   </Modal>
 }
+function FingersDialog({ s }: { s: Studio }) {
+  const { bones } = s.project
+  const [options, set] = useState<FingerOptions>(() => ({
+    hand: defaultHand(bones, s.selected), digit: 'All', size: 100, spread: 100, paired: true, bind: true,
+  }))
+  const pair = mirrorIndex(bones, options.hand)
+  const count = fingerPlan(bones, options).reduce((n,row) => n + row.add.length * 3, 0)
+  const full = bones.length + count > MAX_BONES
+  return <Modal s={s} title="Add finger chains">
+    <p>Each finger adds three editable joints. Existing fingers are skipped.</p>
+    <div className="finger-options">
+      <div className="inline-field">Wrist<Select label="Finger parent" value={options.hand} onChange={n => set({ ...options, hand: +n })}>
+        {bones.map((b,i) => <option key={i} value={i}>{b.name}</option>)}
+      </Select></div>
+      <div className="inline-field">Fingers<Select label="Fingers to add" value={options.digit} onChange={d => set({ ...options, digit: d as FingerOptions['digit'] })}>
+        <option value="All">All five fingers</option>{digits.map(d => <option key={d}>{d}</option>)}
+      </Select></div>
+      <Range label="Hand size" min={40} max={180} suffix="%" value={options.size} change={size => set({ ...options, size })} />
+      <Range label="Finger spread" min={40} max={180} suffix="%" value={options.spread} change={spread => set({ ...options, spread })} />
+      {pair >= 0 && <Toggle label={`Also add to ${bones[pair].name}`} value={options.paired} change={() => set({ ...options, paired: !options.paired })}/>}
+      <Toggle label="Bind finger weights" value={options.bind} change={() => set({ ...options, bind: !options.bind })} />
+    </div>
+    <p className="muted">{options.bind ? 'Transfers nearby wrist weights to the new joints. Painted vertices are preserved.' : 'Move the joints into place, then paint or recalculate weights.'}</p>
+    {!count || full ? <p className="warning">{full ? `Limit: ${MAX_BONES} joints. Select fewer fingers.` : 'The selected fingers already exist.'}</p> : null}
+    <Actions s={s} disabled={!count || full} action={() => s.fingers(options)}
+      text={<><Hand size={15}/> {count ? `Add ${count} joints` : 'Add fingers'}</>} />
+  </Modal>
+}
 export function Dialogs({ s }: { s: Studio }) {
   const [preserve, setPreserve] = useState(true)
   switch(s.dialog) {
     case 'motion': case 'import': case 'prop': return <ImportDialog s={s} kind={s.dialog} />
     case 'review': return <Review s={s} />
+    case 'fingers': return <FingersDialog s={s} />
     case 'export': return <ExportDialog s={s} />
     case 'add': case 'newClip': case 'clip': case 'rename': return <NameDialog s={s} />
     case 'hold': return <Modal s={s} title={`Fit hands throughout ${s.clip.name}?`}>
@@ -193,10 +225,10 @@ export function Dialogs({ s }: { s: Studio }) {
       <p>Orbit by dragging empty space. Right-drag to pan, scroll to zoom, or click an axis to snap the view.</p>
       <div className="shortcuts">{[
         ['Rig / Weights / Animate','1 / 2 / 3'],['Select / Move / Rotate / Scale','Q / W / E / R'],['Frame / Grid / Skeleton','F / G / B'],
-        ['Undo / Redo','Ctrl Z / Ctrl Shift Z'],['Preview / Step','Space / ← →'],['Insert key / Remove key','K / Delete'],
+        ['Extend bone / Focus joint','Shift E / .'],['Undo / Redo','Ctrl Z / Ctrl Shift Z'],['Preview / Step','Space / ← →'],['Insert key / Remove key','K / Delete'],
         ['Subtract / Sample weight','Shift / Alt + drag'],['Save all as GLB','Ctrl S'],
       ].map(([name,shortcut]) => <div key={name}>{name}<kbd>{shortcut}</kbd></div>)}</div>
-      <p className="muted">Rig edits rest joints. In Animate, drag a hand or foot to bend the limb, or rotate a joint. Edits key automatically. Scale is locked by default. Use Add prop for a held object. Export to save.</p>
+      <p className="muted">In Rig, extend a bone or add finger chains, then adjust Length. In Animate, drag a hand or foot to bend the limb. Pose over motion holds your edits until you add another pose. Export to save.</p>
     </Modal>
     case 'reset': return <Modal s={s} title="Restore the demo?">
       <p>Replace this project and undo history with the original Atlas-01 character. Export first to keep your work.</p>

@@ -22,33 +22,92 @@ export function sample(keys: Key[] | undefined, frame: number): Transform {
     scale: vec(a.scale).lerp(vec(b.scale), t).toArray(),
   }
 }
-export function poseAt(bones: Joint[], clip: Motion, frame: number) {
-  return bones.map((b, i) => applyDelta(b, sample(clip.tracks[i], frame)))
+// The timeline shows only the keys controlling the pose. An overridden arm
+// rotation must not erase translation or scale animation from the source.
+export function sampleTrack(clip: Motion, id: number, frame: number): Transform {
+  const t = sample(clip.tracks[id], frame), layer = clip.layers?.[id]
+  if (!layer?.original.length || layer.channels.length === 3) return t
+  const base = sample(layer.original, frame)
+  return {
+    position: layer.channels.includes('position') ? t.position : base.position,
+    rotation: layer.channels.includes('rotation') ? t.rotation : base.rotation,
+    scale: layer.channels.includes('scale') ? t.scale : base.scale,
+  }
 }
-export function setKey(clip: Motion, id: number, frame: number, value?: Transform) {
+export function poseAt(bones: Joint[], clip: Motion, frame: number) {
+  return bones.map((b, i) => applyDelta(b, sampleTrack(clip, i, frame)))
+}
+// A plain animation player has no concept of layers. Sample their union at
+// the original key times; every channel is linear or quaternion slerp.
+export function resolvedKeys(clip: Motion, id: number): Key[] {
+  const keys = clip.tracks[id] ?? [], layer = clip.layers?.[id]
+  if (!layer?.original.length || layer.channels.length === 3) return keys
+  const times = new Set([...keys, ...layer.original].map(k => k.frame))
+  return [...times].sort((a,b) => a - b).map(frame => ({ ...sampleTrack(clip, id, frame), frame }))
+}
+export function restoreTracks(clip: Motion, ids: number[]): Motion {
+  if (!ids.some(id => clip.layers?.[id])) return clip
+  const layers = { ...clip.layers }, tracks = { ...clip.tracks }
+  for (const id of ids) {
+    if (!layers[id]) continue
+    if (layers[id].original.length) tracks[id] = layers[id].original
+    else delete tracks[id]
+    delete layers[id]
+  }
+  return { ...clip, tracks, layers }
+}
+export function setKey(clip: Motion, id: number, frame: number, value?: Transform): Motion {
   const tracks = { ...clip.tracks }
   const keys = (tracks[id] || []).filter(k => k.frame !== frame)
   if (value) keys.push({ ...value, frame })
   if (keys.length) tracks[id] = keys.sort((a, b) => a.frame - b.frame)
+  else if (clip.layers?.[id]) return restoreTracks(clip, [id])
   else delete tracks[id]
   return { ...clip, tracks }
 }
-export function keyPose(clip: Motion, bones: Joint[], frame: number, edits: PoseEdits) {
+export function keyPose(clip: Motion, bones: Joint[], frame: number, edits: PoseEdits, channel?: keyof Transform | 'all'): Motion {
+  const tracks = { ...clip.tracks }, layers = { ...clip.layers }
   for (const [id, local] of edits) {
-    // Without an initial key, a first edit later in the clip would extend
-    // backwards through frame zero (especially surprising on IK parents).
-    if (frame > 0 && !clip.tracks[id]) clip = setKey(clip, id, 0, origin())
-    clip = setKey(clip, id, frame, delta(bones[id], local))
+    const value = delta(bones[id], local)
+    if (clip.poseMode && !layers[id]) {
+      layers[id] = { original: tracks[id] ?? [], channels: [] }
+      tracks[id] = []
+    }
+    if (layers[id]) {
+      const channels = new Set(layers[id].channels)
+      const before = sampleTrack(clip, id, frame)
+      if (channel === 'all' || channel === 'position' || vec(value.position).distanceToSquared(vec(before.position)) > 1e-18) channels.add('position')
+      if (channel === 'all' || channel === 'scale' || vec(value.scale).distanceToSquared(vec(before.scale)) > 1e-18) channels.add('scale')
+      if (!channel || channel === 'all' || channel === 'rotation'
+        || 1 - Math.abs(quat(value.rotation).dot(quat(before.rotation))) > 1e-10) channels.add('rotation')
+      layers[id] = { ...layers[id], channels: [...channels] }
+    }
+    // A single key holds on either side of its time, even across a loop.
+    // Only insert a rest key when the artist explicitly keys the rest pose.
+    tracks[id] = [...(tracks[id] ?? []).filter(k => k.frame !== frame), { ...value, frame }].sort((a,b) => a.frame - b.frame)
   }
-  return clip
+  return { ...clip, tracks, layers }
 }
 export function shiftKey(clip: Motion, id: number, from: number, to: number) {
   const key = clip.tracks[id]?.find(k => k.frame === from)
-  if (!key || from === to) return clip
-  return setKey(setKey(clip, id, from), id, limit(Math.round(to), 0, clip.frames), key)
+  const destination = limit(Math.round(to), 0, clip.frames)
+  if (!key || from === destination) return clip
+  // Moving the only key must not temporarily restore the underlying clip.
+  return setKey(setKey(clip, id, destination, key), id, from)
+}
+export function retimeMotion(clip: Motion, name: string, frames: number): Motion {
+  if (frames === clip.frames) return { ...clip, name }
+  const retime = (keys: Key[]) => Array.from(new Map(keys.map(k => {
+    const frame = Math.round(k.frame * frames / clip.frames)
+    return [frame, { ...k, frame }]
+  })).values())
+  const tracks = Object.fromEntries(Object.entries(clip.tracks).map(([id, keys]) => [id, retime(keys)]))
+  const layers = Object.fromEntries(Object.entries(clip.layers ?? {}).map(([id, layer]) =>
+    [id, { ...layer, original: retime(layer.original) }]))
+  return { ...clip, name, frames, tracks, layers }
 }
 export function emptyMotion(clips: Motion[]): Motion {
-  return { name: uniqueName('New clip', clips.map(c => c.name)), frames: 72, tracks: {} }
+  return { name: uniqueName('New clip', clips.map(c => c.name)), frames: 72, tracks: {}, poseMode: true }
 }
 
 export { role } from './rig'
@@ -101,7 +160,7 @@ export function retarget(source: Joint[], target: Joint[], motion: Motion): Moti
     }
     target.forEach((_, i) => solve(i))
   }
-  return { ...motion, tracks }
+  return { name: motion.name, frames: motion.frames, tracks, poseMode: true }
 }
 
 export function isHoldClip(name: string) {
@@ -123,7 +182,7 @@ export function holdCurve(name: string, t: number) {
 export function fitStudioHold(bones: Joint[], height: number, clip: Motion, prop?: HeldProp) {
   if (!isHoldClip(clip.name)) return clip
   const frames = new Set(Array.from({ length: 7 }, (_,i) => Math.round(i * clip.frames / 6)))
-  if (prop) for (const keys of Object.values(clip.tracks)) for (const key of keys) frames.add(key.frame)
+  if (prop) for (const id of Object.keys(clip.tracks)) for (const key of resolvedKeys(clip, +id)) frames.add(key.frame)
   if (frames.size * bones.length > MAX_SAMPLES) throw new Error('Too many samples. Fit individual poses with Key hold pose instead.')
   const tracks: Motion['tracks'] = {}
   for (const frame of [...frames].sort((a,b) => a - b)) {
@@ -132,7 +191,8 @@ export function fitStudioHold(bones: Joint[], height: number, clip: Motion, prop
     if (!edits.size) return clip
     for (const [id, value] of edits) (tracks[id] ??= []).push({ ...delta(bones[id], value), frame })
   }
-  return { ...clip, tracks: { ...clip.tracks, ...tracks } }
+  const reset = restoreTracks(clip, Object.keys(tracks).map(Number))
+  return { ...reset, tracks: { ...reset.tracks, ...tracks } }
 }
 
 // Original pose curves for the demo and proportion-based A/T template. Each is
@@ -141,7 +201,7 @@ export function motionLibrary(bones: Joint[], height: number): Motion[] {
   const list: Motion[] = []
   let clip: Motion
   function start(name: string, frames: number) {
-    clip = { name, frames, tracks: {} }
+    clip = { name, frames, tracks: {}, poseMode: true }
     list.push(clip)
   }
   function key(name: string, at: number, angles: Point, y = 0, z = 0) {

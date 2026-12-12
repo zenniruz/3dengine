@@ -45,7 +45,11 @@ function App() {
       if (s.mode !== 'Weights' && s.bone) {
         if (k === 'q') s.selectTool('select')
         if (k === 'w') s.selectTool('translate')
-        if (k === 'e') s.selectTool('rotate')
+        if (k === 'e' && !e.repeat) {
+          if (e.shiftKey && s.mode === 'Rig') s.extend()
+          else s.selectTool('rotate')
+        }
+        if (k === '.' && s.mode === 'Rig') s.focusJoint()
         if (k === 'r') s.selectTool('scale')
       }
     }

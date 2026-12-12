@@ -18,6 +18,14 @@ npm run dev
 
 Open the URL printed by Vite (normally `http://localhost:5173/`). The development server binds all interfaces for remote development; use a trusted network. Do not expose Vite as a production service. To run only on your own computer, use `npm run dev -- --host 127.0.0.1`.
 
+To update an existing single-branch development checkout, **export your work first**. Stop Vite (`Ctrl+C`) and run the following from the `3dengine` directory. If Git cannot fast-forward, check the local history and changes before proceeding.
+
+```bash
+git pull --ff-only origin arena/88ee395d-3dengine
+npm ci
+npm run dev
+```
+
 ```bash
 npm test                 # TypeScript domain tests, no browser required
 npm run build            # Type-check and build the static site in dist/
@@ -31,7 +39,7 @@ npx playwright install chromium         # one-time browser install
 npm run test:browser                    # builds, starts a temporary preview, runs tests, stops it
 ```
 
-On a new Linux development machine you may need `npx playwright install --with-deps chromium` instead. An existing Chromium binary can be selected with `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. The tests exercise the editor in Chromium, including the Web Worker, painting, constrained joint drags, mirrored edits, held props, undo/redo, local OBJ materials and images, and animated GLB download and reimport. They validate exported GLBs with the Khronos glTF Validator. You do **not** need a browser installed on the EC2 host.
+On a new Linux development machine you may need `npx playwright install --with-deps chromium` instead. An existing Chromium binary can be selected with `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. The tests exercise the editor in Chromium, including the Web Worker, painting, constrained joint drags, mirrored edits, pose overrides, rig extension, finger chains, held props, undo/redo, local OBJ materials and images, and animated GLB download and reimport. They validate exported GLBs with the Khronos glTF Validator. You do **not** need a browser installed on the EC2 host.
 
 ## Using the studio
 
@@ -50,8 +58,16 @@ On a new Linux development machine you may need `npx playwright install --with-d
 1. In **Rig**, use **Auto-rig** for an upright biped. It estimates an initial arm spread from the silhouette and places a **21-joint proportional template**. This is guided fitting, not automatic anatomical detection.
 2. Adjust A/T pose, arm spread, shoulders, hips and stance. **Drag individual joints** to pin them in the view plane. Orbit or switch to a side view to correct depth. Pins ignore subsequent slider changes; use **Clear pins** to release them. Turn off **Mirror joint pins** for asymmetry.
 3. **Generate rig** computes normalized weights in a Web Worker and adds nine starter motions. On an already rigged model this replaces the previous bones, weights and clips. You can undo it.
-4. For a custom rig, start with **Add root bone** or the `+` in **Hierarchy**. Use `_L` and `_R` suffixes to pair sides. Select a joint in the tree or viewport, choose a gizmo or type local position, rotation (degrees) and scale. **Mirror editing** reflects paired edits across X. **Keep children fixed** leaves child joints in world space when moving their parent. Parent choices exclude descendants to prevent cycles.
-5. **Rig edits the rest skeleton**, not the visible mesh shape. Inverse binds are rebuilt so the mesh stays put. After moving/adding bones, recalculate **Weights → Auto-weights** or paint the new influences. Inspect existing clips after a hierarchy change. Deleting a bone reparents its children, merges/reassigns weights and removes its animation track.
+4. To keep an existing rig, **don't run Auto-rig again**. Select a joint and use **Extend bone** (`Shift+E`) to add a child along the current link. The new tip is selected, so you can repeat to build a chain. Or use **Hierarchy → Add bone** to choose a name, parent and optional length. Choose **None · Root** to make a separate root.
+5. Drag a joint dot with **Select** (`Q`) to reposition it in the view plane, use **Move** (`W`) for individual axes, or type its transform. `Esc` cancels a drag. **Length** and its `−` / `+` buttons change the distance from the parent, even under a scaled parent. **Scale** changes the joint's local scale and affects its children, not the incoming link. Press `.` to zoom to the joint and `F` to frame the whole character.
+6. **Mirror editing** reflects edits across X and extends both sides of a matched pair. Use `_L` and `_R` suffixes to pair custom joints. **Keep children fixed** leaves the children in world space while editing their parent. Parent choices exclude descendants to prevent cycles.
+7. **Rig edits the rest skeleton**, not the visible mesh shape. Inverse binds are rebuilt so the mesh stays put. Adding a custom bone preserves the current clips and weights; **paint** the new bone's influence or recompute **Weights → Auto-weights** after placement. Deleting a bone reparents its children, merges/reassigns weights and removes its animation tracks. Check poses after hierarchy changes.
+
+#### Add fingers to an existing hand
+
+Select `Hand_L` or `Hand_R` in **Rig** and click **Fingers** in the inspector, or open **Hierarchy → Fingers** and choose the wrist. Pick one finger or all five, adjust **Hand size** and **Finger spread**, and choose whether to include the other hand. Each finger adds three editable joints (15 per full hand); recognized existing fingers are skipped. The camera zooms to the first new chain. You can undo the whole addition in one step.
+
+**Bind finger weights** transfers nearby wrist influence to the new joints, leaving hand-painted rows and other bones' shares intact. This is an initial fit for open hands in A/T poses. It does not create fingers on the mesh. Check placement from several angles, correct the weights if needed, then try **Animate → Rotate** (`E`) on a knuckle. For a custom bind, disable the option, place the joints first and paint the fingers yourself.
 
 ### 3. Correct weights
 
@@ -62,11 +78,13 @@ Automatic binding uses distance falloff from bone segments, with up to four infl
 ### 4. Animate without stretching the rig
 
 - Switch to **Animate** to preview Idle, Walk, Run, Jump, Crouch, Aim, Shoot, Reload and Death on Atlas or a generated rig. They are editable starting poses and motion curves, not motion capture or contact-corrected simulations. Use **Clips → Add motions** for the built-in set on another rig or select an animated GLB, glTF or FBX. The mapper uses normalized names, common humanoid aliases, rest orientations and scaled root/hip movement. Unmatched joints inherit their parent motion. Rename corresponding joints if needed; check feet, orientation and proportions.
-- Use **New clip** for a blank animation. Scrub to a frame and drag a joint **dot** in the viewport with Select (`Q`), or use Move (`W`) for an axis. Orbit to change the drag plane. The inspector also accepts a **Target** in world coordinates. Release to key the edit, or press `Esc` during a drag to cancel. A first pose edit on an empty track after frame zero also keys its starting pose at zero.
+- Select an existing clip or use **New clip** for a blank animation. Scrub to a frame and drag a joint **dot** with Select (`Q`), or use Move (`W`) for an axis. Orbit to change the drag plane. The inspector also accepts a **Target** in world coordinates. Release to key the edit, or press `Esc` during a drag to cancel.
+- **Pose over motion** is on by default. For example, lower a hand in Idle and play: its arm rotations hold while the torso keeps breathing. A single manual key holds before and after its frame, even if it's not at frame zero. Two or more keys interpolate between your poses and hold outside that range. To start at rest, explicitly key that pose first. To loop seamlessly, match the end pose to the first.
+- The stacked icon marks manual pose tracks. **Restore limb motion** / **Restore bone motion** brings back the original keys for that selection. Removing the last manual key on a track also restores its source. To edit an existing curve directly, turn **Pose over motion** off before editing it. The switch applies to the current clip and does not discard existing edits.
 - **Lock bone lengths** is on by default. Drag a hand or foot to bend the two adjacent limb segments (inverse kinematics, or IK). The endpoint stops at its reach limit. A dashed line shows the gap to an unreachable target. The solver keys the chain together; one Undo reverses the whole drag, including its mirror. Feet and the prop hand keep their orientation during these moves. A free hand follows the forearm.
 - Move the root to translate the whole character. Moving another joint, such as an elbow, turns its parent toward the target. Use **Rotate** (`E`) for direct control over the selected joint. These operations use the existing weights and do not edit the rest pose. **Rig** still allows rest-position and scale changes.
 - The lock does not rewrite translation or scale already authored in a clip. Turn it off only for intentional free transforms, which can stretch the mesh. Use **Key rest pose** on a selected bone to restore its local rest transform at the playhead.
-- The channel diamond inserts/removes an individual key. Drag a diamond to retime it; moving onto another key on that track replaces it. Clip settings can rename, retime or delete a clip. The editor uses **24 fps**; the playback rate control changes preview speed, not export timing.
+- The channel diamond inserts/removes a key. Drag a diamond to retime it; moving onto another key on that track replaces it. With lengths locked, moving or deleting a manual hand/foot pose key also acts on its matching arm/leg pose keys at that frame. Turn off **Mirror editing** to work on just one side. Clip settings can rename, retime or delete a clip. The editor uses **24 fps**; the playback rate control changes preview speed, not export timing.
 
 ### 5. Hold a second model
 
@@ -79,6 +97,7 @@ Automatic binding uses distance falloff from bone segments, with up to four infl
 
 - **Include held prop** is checked by default, independent of the viewport eye icon. The attachment uses ordinary child nodes under the chosen bone. Rigflow GLB/glTF files also store a marker so reopening restores separate grip controls. Other tools can strip this metadata. FBX is not an editable grip interchange format.
 - **Export** a binary **GLB**, embedded JSON **glTF**, or experimental **FBX**. Choose all clips, the current clip, or the rest pose. Empty tracks are skipped. The download is built from a separate bind-pose scene, excluding grid, lights, gizmos, weight colors and UI. Sparse keys may gain endpoint samples to preserve clip duration.
+- Pose edits play as ordinary animation channels in other viewers. GLB/glTF also store optional Rigflow animation metadata so you can recover the original motion and continue editing sparse poses after reimport. FBX and tools that strip metadata keep only the resulting curves.
 - **Keep GLB as the master copy.** FBX uses a browser exporter with a Blender preset, not Blender running on the server. Axis conventions, physical scale, animation names, vertex splitting and texture fidelity can vary. Check playback in the destination engine. If FBX is required for production, an alternative is to import the GLB into desktop Blender, check the actions and bind pose, and export FBX for that specific engine.
 
 ### Controls
@@ -89,6 +108,7 @@ Automatic binding uses distance falloff from bone segments, with up to four infl
 | Axis widget or camera menu / `F` | Snap view / frame character |
 | `1`, `2`, `3` | Rig, Weights, Animate |
 | `Q`, `W`, `E`, `R` | Select, move, rotate, scale (props, Rig, or unlocked bone edits) |
+| `Shift+E`, `.` | Extend the selected bone, focus the selected joint (Rig) |
 | `G`, `B`, `/` | Grid, skeleton, search visible hierarchy |
 | `Space`, `←`, `→` | Play/pause, previous/next frame |
 | `K`, `Delete` | Insert key, remove current key for the selected bone in Animate; Delete in Rig asks to delete the bone |
@@ -98,7 +118,7 @@ Automatic binding uses distance falloff from bone segments, with up to four infl
 
 ### Scope and limits
 
-- One working character and one rigid prop, each possibly with multiple meshes. The 21-joint template has no separate fingers or face controls. Hold poses can gently curl recognizable finger chains on imported rigs. IK authors regular rotation keys; it is not a persistent constraint, joint-limit simulation, collision solver or automatic floor-contact system. Unusual rigs, nonuniform inherited scales and imperfect skin weights can still cause distortion. There is no server renderer or Blender backend.
+- One working character and one rigid prop, each possibly with multiple meshes. The starter template has 21 joints and no face controls. Finger chains are optional. Hold poses can gently curl recognizable finger chains. IK authors regular rotation keys; it is not a persistent constraint, joint-limit simulation, collision solver or automatic floor-contact system. Unusual rigs, nonuniform inherited scales and imperfect skin weights can still cause distortion. There is no server renderer or Blender backend.
 - Guardrails per import: 100 MiB total, 500,000 vertex entries, one million triangles, 512 joints and a 350,000 joint-sample processing budget. Sparse frame-aligned linear curves keep their key times; other supported bone curves are sampled. Very large textures, compressed input and dense clips can still exceed client memory. Use trusted files; simplify geometry or reduce texture size if necessary.
 - Only the first four skin influences are imported and normalized. The editor stores joint translation, quaternion rotation and scale. Arbitrary scene nodes, authored controls/constraints, morph animation, advanced shaders, texture extensions and object-only animation are not guaranteed to round-trip. Bake complex rigs down to deform bones and use standard PBR materials with PNG/JPEG images. Keep the original source files.
 - The undo stack keeps up to 35 edits with a separate budget for skin snapshots and prop geometry; large edits can shorten it. Mirroring is geometric, not topology pairing. Use a centered, symmetric bind pose for best results.

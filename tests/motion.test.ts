@@ -7,7 +7,7 @@ import {
 import { atlas } from '../src/studio/atlas'
 import { convert, readFiles } from '../src/studio/import'
 import { toClip } from '../src/studio/export'
-import { emptyMotion, poseAt, retarget, role, sample, setKey, shiftKey } from '../src/studio/motion'
+import { emptyMotion, keyPose, poseAt, restoreTracks, retarget, retimeMotion, role, sample, setKey, shiftKey } from '../src/studio/motion'
 import { FPS, degrees, initialFit, origin, rotation, worldMatrices } from '../src/studio/rig'
 import type { Joint } from '../src/studio/rig'
 
@@ -49,6 +49,45 @@ test('export pads duration, reimport preserves sparse frame keys and resets betw
   close(poseAt(p.bones, clips[1], 12)[0].position[1], 1)
   close(hips.position.y, 1)
   assert.deepEqual(Object.keys(clips[1].tracks), ['1'])
+})
+
+test('pose keys preserve unedited channels, survive retiming, and play without editor metadata', () => {
+  const bone = new Bone(); bone.name = 'Joint'; bone.position.y = 2
+  const root = new Group().add(bone), { bones } = convert(root, [], 'Rig', [], true)
+  let base = setKey(emptyMotion([]), 0, 0, origin())
+  base = setKey(base, 0, 18, { position: [0,.32,0], rotation: rotation([60,0,0]), scale: [1.2,1.2,1.2] })
+  base = setKey(base, 0, 72, origin())
+  const rotated = keyPose(base, bones, 12, new Map([[0, {
+    ...poseAt(bones, base, 12)[0], rotation: rotation([0,0,30]),
+  }]]), 'rotation')
+  for (const f of [0, 6, 12, 18, 30, 72]) {
+    const current = poseAt(bones, rotated, f)[0], original = poseAt(bones, base, f)[0]
+    assert.deepEqual(current.position, original.position)
+    assert.deepEqual(current.scale, original.scale)
+    close(degrees(current.rotation)[2], 30)
+  }
+  const shorter = retimeMotion(rotated, 'Turn', 36)
+  assert.deepEqual(shorter.tracks[0].map(k => k.frame), [6])
+  assert.deepEqual(restoreTracks(shorter, [0]).tracks[0].map(k => k.frame), [0,9,36])
+  const exported = toClip(bones, shorter)
+  const reopen = () => convert(root, [exported], 'Rig', [], true).clips[0]
+  const editable = reopen()
+  assert.deepEqual(editable.tracks[0].map(k => k.frame), [6])
+  assert.deepEqual(editable.layers?.[0].channels, ['rotation'])
+  close(degrees(poseAt(bones, restoreTracks(editable, [0]), 9)[0].rotation)[0], 60)
+  // Invalid or stale extras must not override the ordinary glTF channels.
+  const meta = exported.userData.rigflowPoses as { layers: { original: { frame: number }[] }[] }
+  meta.layers[0].original = [{ ...meta.layers[0].original[0], frame: 2 }]
+  assert.equal(reopen().layers?.[0], undefined)
+  delete exported.userData.rigflowPoses
+  const baked = reopen()
+  assert.deepEqual(baked.tracks[0].map(k => k.frame), [0,6,9,36])
+  for (let f = 0; f <= 36; f++) {
+    const t = poseAt(bones, baked, f)[0]
+    close(t.position[1], poseAt(bones, base, f * 2)[0].position[1])
+    close(t.scale[2], poseAt(bones, base, f * 2)[0].scale[2])
+    close(degrees(t.rotation)[2], 30)
+  }
 })
 
 test('bakes step curves on animated non-bone wrappers instead of treating them as sparse linear keys', () => {

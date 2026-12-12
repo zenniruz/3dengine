@@ -7,11 +7,11 @@ import {
   origin, reflectX, reparent, rotation, worldMatrices,
 } from '../src/studio/rig'
 import type { Project, Point } from '../src/studio/rig'
-import { editRest, insertBone, reflectPose, removeBone } from '../src/studio/edit'
+import { boneLength, editRest, extendBone, insertBone, reflectPose, removeBone, resizedBone } from '../src/studio/edit'
 import { setInfluence, influence } from '../src/studio/skin'
 import { assemble, setLocal } from '../src/studio/scene'
 import { orient } from '../src/studio/import'
-import { emptyMotion, setKey } from '../src/studio/motion'
+import { emptyMotion, keyPose, restoreTracks, setKey } from '../src/studio/motion'
 
 const box = new Box3(new Vector3(-1, 0, -.2), new Vector3(1, 2, .2))
 function cube(): Project {
@@ -72,6 +72,28 @@ test('mirror rest and pose in world space, keeping children fixed on both sides'
   same(posed[other], reflectX(posed[id]))
 })
 
+test('extend follows the parent link and edits world length, even under a rotated, scaled ancestor', () => {
+  let p = insertBone(cube(), 'Root', -1)
+  p.bones[0].rotation = rotation([15,40,35]); p.bones[0].scale = [2,3,4]
+  p = insertBone(p, 'Fin_L', 0, .041)
+  p.bones[1].rotation = rotation([26,-80,5])
+  p = insertBone(p, 'Fin_R', 0, .041)
+  const extended = extendBone(p, 1, true)
+  assert.equal(extended.bones.length, 5)
+  assert.equal(extended.bones[3].parent, 1)
+  assert.equal(extended.bones[4].parent, 2)
+  assert.equal(mirrorIndex(extended.bones, 3), 4)
+  assert.equal(extended.skins, p.skins)
+  assert.equal(extended.clips, p.clips)
+  const world = worldMatrices(extended.bones).map(m => new Vector3().setFromMatrixPosition(m))
+  assert.ok(world[3].clone().sub(world[1]).distanceTo(world[1].clone().sub(world[0])) < 1e-7)
+  const next = editRest(extended.bones, 3, resizedBone(extended.bones, 3, .0075), -1, false)
+  assert.ok(Math.abs(boneLength(next, 3) - .0075) < 1e-7)
+  assert.ok(Math.abs(boneLength(extended.bones, 3) - .041) < 1e-7)
+  assert.deepEqual(next[3].scale, [1,1,1])
+  assert.equal(extendBone(extended, 3, false).bones.at(-1)?.parent, 3)
+})
+
 test('insert and delete remap skin and animation indices, merging duplicate parents', () => {
   let p = insertBone(cube(), 'Body', -1)
   assert.equal(p.bones[0].name, 'Body_2')
@@ -80,7 +102,8 @@ test('insert and delete remap skin and animation indices, merging duplicate pare
   assert.deepEqual(p.bones.map(b => b.name), ['Body_2', 'Joint_L', 'Joint_L_2'])
   setInfluence(p.skins[0], 0, 1, .6, 0)
   setInfluence(p.skins[0], 1, 2, .5, 0)
-  p.clips = [setKey(setKey(emptyMotion([]), 1, 5, origin()), 2, 10, origin())]
+  const source = setKey(setKey(emptyMotion([]), 1, 5, origin()), 2, 10, origin())
+  p.clips = [keyPose(source, p.bones, 18, new Map([[1, p.bones[1]], [2, p.bones[2]]]))]
   const removed = removeBone(p, 1)
   assert.equal(removed.bones[1].parent, 0)
   same(worldMatrices(p.bones)[2], worldMatrices(removed.bones)[1])
@@ -88,7 +111,11 @@ test('insert and delete remap skin and animation indices, merging duplicate pare
   assert.equal(influence(removed.skins[0], 1, 1), .5)
   assert.ok(influence(p.skins[0], 0, 1) > .59)
   assert.deepEqual(Object.keys(removed.clips[0].tracks), ['1'])
-  assert.equal(removed.clips[0].tracks[1][0].frame, 10)
+  assert.deepEqual(Object.keys(removed.clips[0].layers!), ['1'])
+  assert.equal(removed.clips[0].tracks[1][0].frame, 18)
+  const restored = restoreTracks(removed.clips[0], [1])
+  assert.equal(restored.tracks[1], source.tracks[2])
+  assert.equal(restored.tracks[1][0].frame, 10)
   const empty = removeBone(removeBone(removed, 0), 0)
   assert.deepEqual([empty.bones, empty.clips, empty.skins], [[], [], []])
 })

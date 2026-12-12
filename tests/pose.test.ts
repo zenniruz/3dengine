@@ -5,7 +5,7 @@ import type { Matrix4 } from 'three'
 import { atlas } from '../src/studio/atlas'
 import { removeBone } from '../src/studio/edit'
 import { editPose, movePose } from '../src/studio/pose'
-import { emptyMotion, fitStudioHold, keyPose, poseAt, setKey } from '../src/studio/motion'
+import { emptyMotion, fitStudioHold, keyPose, poseAt, restoreTracks, setKey, shiftKey } from '../src/studio/motion'
 import { bounds, defaultFit, humanoid, matrix, origin, quat, rotation, unpack, vec, worldMatrices } from '../src/studio/rig'
 import type { Joint, Point, Transform } from '../src/studio/rig'
 import { assemble, setLocal } from '../src/studio/scene'
@@ -34,7 +34,7 @@ function checkLengths(rig: Joint[], before: Transform[], after: Transform[]) {
   return end
 }
 
-test('a first hand edit at a later frame bends the arm, not the bind offsets, including mirrored keys', () => {
+test('a first hand edit at a later frame holds in both directions without a phantom rest key', () => {
   const clip = emptyMotion([]), pose = poseAt(bones, clip, 24)
   const goal: Point = [-.27, 1.23, .44]
   const edits = movePose(bones, pose, hand, goal, true)
@@ -42,14 +42,46 @@ test('a first hand edit at a later frame bends the arm, not the bind offsets, in
   assert.equal(edits.size, 6)
   assert.deepEqual(clip.tracks, {})
   for (const keys of Object.values(next.tracks)) {
-    assert.deepEqual(keys.map(k => k.frame), [0, 24])
+    assert.deepEqual(keys.map(k => k.frame), [24])
     for (const k of keys) { assert.deepEqual(k.position, [0,0,0]); assert.deepEqual(k.scale, [1,1,1]) }
   }
-  assert.deepEqual(poseAt(bones, next, 0), pose)
-  for (let f = 1; f <= 24; f++) checkLengths(bones, pose, poseAt(bones, next, f))
+  for (const f of [0, 1, 23, 25, 72]) assert.deepEqual(poseAt(bones, next, f), poseAt(bones, next, 24))
+  for (let f = 0; f <= 24; f++) checkLengths(bones, pose, poseAt(bones, next, f))
   const end = worldMatrices(bones, poseAt(bones, next, 24))
   close(point(end[hand]).distanceTo(vec(goal)), 0)
   close(point(end[id('Hand_L')]).distanceTo(vec(goal).setX(-goal[0])), 0)
+})
+
+test('a lowered hand overrides only its Idle limb, blends to the next user key, and can restore the original', () => {
+  const idle = project.clips[0], arm = id('UpperArm_R'), head = id('Head')
+  const goal: Point = [-.383, .90, .12]
+  const edits = movePose(bones, poseAt(bones, idle, 0), hand, goal)
+  const down = keyPose(idle, bones, 0, edits)
+  assert.deepEqual(idle.tracks[arm].map(k => k.frame), [0, 18, 36, 54, 72])
+  assert.equal(down.layers?.[arm].original, idle.tracks[arm])
+  for (const i of edits.keys()) assert.deepEqual(down.tracks[i].map(k => k.frame), [0])
+  for (let f = 0; f <= idle.frames; f++) {
+    const pose = poseAt(bones, down, f)
+    for (const [i, local] of edits) close(quat(pose[i].rotation).angleTo(quat(local.rotation)), 0)
+    // The parent's breathing still moves the wrist a little in world space.
+    assert.ok(point(worldMatrices(bones, pose)[hand]).distanceTo(vec(goal)) < .035)
+    assert.deepEqual(pose[head], poseAt(bones, idle, f)[head])
+  }
+  assert.notDeepEqual(poseAt(bones, down, 36)[head], poseAt(bones, down, 0)[head])
+  const raised = movePose(bones, poseAt(bones, down, 36), hand, [-.48, 1.40, .29])
+  const both = keyPose(down, bones, 36, raised)
+  for (const [i, local] of edits) {
+    const mid = quat(local.rotation).slerp(quat(raised.get(i)!.rotation), .5)
+    close(mid.angleTo(quat(poseAt(bones, both, 18)[i].rotation)), 0)
+    close(quat(raised.get(i)!.rotation).angleTo(quat(poseAt(bones, both, 72)[i].rotation)), 0)
+  }
+  const moved = shiftKey(down, arm, 0, 17)
+  assert.deepEqual(moved.tracks[arm].map(k => k.frame), [17])
+  assert.deepEqual(setKey(moved, arm, 17).tracks[arm], idle.tracks[arm])
+  assert.deepEqual(restoreTracks(both, [...edits.keys()]).tracks, idle.tracks)
+  const direct = keyPose({ ...idle, poseMode: false }, bones, 0, edits)
+  assert.equal(direct.tracks[arm][1], idle.tracks[arm][1])
+  assert.deepEqual(poseAt(bones, direct, 36)[arm], poseAt(bones, idle, 36)[arm])
 })
 
 test('IK clamps impossible targets, including a straight or fully folded limb and a rotated, scaled parent', () => {

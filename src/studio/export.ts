@@ -2,11 +2,13 @@ import { AnimationClip, Group, QuaternionKeyframeTrack, VectorKeyframeTrack } fr
 import { FPS, applyDelta } from './rig'
 import type { Joint, Motion, Project } from './rig'
 import { assemble } from './scene'
+import { resolvedKeys } from './motion'
 
 export type Format = 'glb' | 'gltf' | 'fbx'
 export type Include = 'all' | 'current' | 'none'
 export function toClip(bones: Joint[], clip: Motion) {
-  const tracks = Object.entries(clip.tracks).flatMap(([id, keys]) => {
+  const tracks = Object.keys(clip.tracks).flatMap(id => {
+    const keys = resolvedKeys(clip, Number(id))
     if (!keys.length) return []
     const b = bones[Number(id)]
     const samples = keys.map(k => ({ t: k.frame / FPS, ...applyDelta(b, k) }))
@@ -20,7 +22,16 @@ export function toClip(bones: Joint[], clip: Motion) {
       new VectorKeyframeTrack(`${b.name}.scale`, times, samples.flatMap(k => k.scale)),
     ]
   })
-  return new AnimationClip(clip.name, clip.frames / FPS, tracks)
+  const animation = new AnimationClip(clip.name, clip.frames / FPS, tracks)
+  // The glTF channels above play on their own. Optional animation extras let
+  // Rigflow separate the author's sparse keys from the original motion again.
+  const layers = Object.entries(clip.layers ?? {}).map(([id, layer]) => ({
+    ...layer, bone: bones[+id].name, times: clip.tracks[+id].map(k => k.frame),
+  }))
+  if (clip.poseMode !== undefined || layers.length) {
+    animation.userData.rigflowPoses = { version: 1, frames: clip.frames, enabled: !!clip.poseMode, layers }
+  }
+  return animation
 }
 export async function exportFile(project: Project, format: Format, include: Include, index: number) {
   const selection = include === 'none' ? [] : include === 'all' ? project.clips : project.clips.slice(index, index + 1)

@@ -4,8 +4,8 @@ import {
 } from 'three'
 import type { AnimationClip, BufferGeometry, Material } from 'three'
 import { bounds, counts, delta, emptySkin, FPS, jointName, MAX_BONES, MAX_SAMPLES, origin, quat, uniqueName, vec, worldLocal } from './rig'
-import type { Joint, Key, Motion, Part, Project, Skin } from './rig'
-import { retarget } from './motion'
+import type { Joint, Key, Motion, Part, PoseLayer, Project, Skin, Transform } from './rig'
+import { retarget, sampleTrack } from './motion'
 import { localOf } from './scene'
 
 const modelFile = /\.(glb|gltf|fbx|obj)$/i
@@ -243,9 +243,45 @@ export function convert(root: Object3D, clips: AnimationClip[], name: string, no
   return { name, parts, bones, skins, clips: motions, prop }
 }
 
-function unchanged(a: Key, b: Key) {
+function unchanged(a: Transform, b: Transform) {
   return vec(a.position).distanceToSquared(vec(b.position)) < 1e-12 && vec(a.scale).distanceToSquared(vec(b.scale)) < 1e-12
     && 1 - Math.abs(quat(a.rotation).dot(quat(b.rotation))) < 1e-9
+}
+// Bone order can change on export, so associate pose layers by joint name.
+// Treat the extra data as optional: stale or malformed metadata must not
+// change what an ordinary glTF player would show.
+function recoverPoses(clip: Motion, bones: Joint[], data: unknown) {
+  const meta = data as { version: number; frames: number; enabled: boolean; layers: unknown[] } | undefined
+  if (meta?.version !== 1 || meta.frames !== clip.frames || typeof meta.enabled !== 'boolean'
+    || !Array.isArray(meta.layers) || meta.layers.length > bones.length) return
+  clip.poseMode = meta.enabled
+  const validVector = (v: number[], size: number) => Array.isArray(v) && v.length === size && v.every(Number.isFinite)
+  let remaining = MAX_SAMPLES
+  for (const row of meta.layers) {
+    const layer = row as PoseLayer & { bone: string; times: number[] }
+    const id = bones.findIndex(b => b.name === layer?.bone), baked = clip.tracks[id]
+    if (!baked || clip.layers?.[id] || !Array.isArray(layer.times) || !layer.times.length || layer.times.length > baked.length
+      || !Array.isArray(layer.channels) || !layer.channels.length || layer.channels.length > 3
+      || !layer.channels.every(c => c === 'position' || c === 'rotation' || c === 'scale')
+      || !Array.isArray(layer.original) || layer.original.length > remaining) continue
+    remaining -= layer.original.length
+    if (!layer.original.every((k,i) => Number.isInteger(k?.frame) && k.frame >= 0 && k.frame <= clip.frames
+      && (!i || k.frame > layer.original[i-1].frame) && validVector(k.position, 3) && validVector(k.scale, 3)
+      && validVector(k.rotation, 4) && Math.abs(quat(k.rotation).lengthSq() - 1) < 1e-5)) continue
+    const times = new Set(layer.times), keys = baked.filter(k => times.has(k.frame))
+    if (keys.length !== layer.times.length) continue
+    const channels = [...new Set(layer.channels)]
+    // A channel still sampled from the original may not contain extra keys
+    // between exported samples; otherwise it could alter interpolation.
+    const bakedTimes = new Set(baked.map(k => k.frame))
+    if (channels.length < 3 && layer.original.some(k => !bakedTimes.has(k.frame))) continue
+    const layers = clip.layers ??= {}
+    layers[id] = { original: layer.original, channels }
+    clip.tracks[id] = keys
+    if (!baked.every(k => unchanged(k, sampleTrack(clip, id, k.frame)))) {
+      delete layers[id]; clip.tracks[id] = baked
+    }
+  }
 }
 // Retain sparse, editable keys on frame-aligned linear bone clips (including
 // Rigflow GLBs). Bake arbitrary curves, off-frame samples and animated wrappers.
@@ -297,7 +333,12 @@ function readMotions(root: Object3D, clips: AnimationClip[], nodes: Object3D[], 
       if (keys.every(k => unchanged(k, rest))) delete tracks[Number(i)]
     }
     mixer.stopAllAction(); mixer.uncacheRoot(root); root.updateMatrixWorld(true)
-    if (Object.keys(tracks).length) out.push({ name: uniqueName(clip.name.split('|').pop() || 'Motion', out.map(c => c.name)), tracks, frames })
+    if (Object.keys(tracks).length) {
+      const name = uniqueName(clip.name.split('|').pop() || 'Motion', out.map(c => c.name))
+      const motion: Motion = { name, tracks, frames, poseMode: true }
+      if (aligned) recoverPoses(motion, bones, clip.userData.rigflowPoses)
+      out.push(motion)
+    }
   }
   return out
 }

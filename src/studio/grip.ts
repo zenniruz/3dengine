@@ -14,7 +14,9 @@ function handSide(bone: Joint) {
 }
 
 export function defaultHand(bones: Joint[], selected: number) {
-  if (bones[selected] && handSide(bones[selected])) return selected
+  for (let i = selected; bones[i]; i = bones[i].parent) {
+    if (handSide(bones[i]) || role(bones[i].name) === 'hand') return i
+  }
   for (const side of [-1, 1]) {
     const id = bones.findIndex(b => handSide(b) === side)
     if (id >= 0) return id
@@ -37,7 +39,12 @@ function handBasis(bones: Joint[], bind: Matrix4[], id: number) {
   if (horizontal) across.crossVectors(new Vector3(0, 0, 1), forward).normalize()
   if (index && little) {
     const direction = point(index).lerp(point(little), .5).sub(point(bind[id])).normalize()
-    const normal = point(index).sub(point(little)).cross(direction).normalize()
+    const span = point(index).sub(point(little))
+    const normal = span.clone().cross(direction).normalize()
+    // The thumb base sits on the palm side. Use it to disambiguate the
+    // normal on a forward-facing hand, avoiding a 180° grip flip.
+    const thumb = knuckle(/thumb/i)
+    if (thumb && side * normal.dot(point(thumb).sub(point(bind[id]))) > span.length() * .1) normal.negate()
     if (normal.lengthSq()) { forward.copy(direction); across.copy(normal) }
   }
   const up = forward.clone().cross(across)

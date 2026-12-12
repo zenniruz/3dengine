@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Vector3 } from 'three'
 import { atlas } from './studio/atlas'
-import { editRest, insertBone, removeBone } from './studio/edit'
+import { editRest, extendBone, insertBone, removeBone, resizedBone } from './studio/edit'
+import { addFingerChains } from './studio/fingers'
+import type { FingerOptions } from './studio/fingers'
 import { FPS, MAX_BONES, bounds, canParent, defaultFit, humanoid, initialFit, jointName, limit, mirrorIndex, reparent, role, uniqueName } from './studio/rig'
 import type { Brush, Display, Fit, Landmarks, Mode, Motion, Part, Point, Project, Skin, Tool, Transform } from './studio/rig'
-import { emptyMotion, fitStudioHold, holdCurve, keyPose, motionLibrary, poseAt, retarget, sample, setKey, shiftKey } from './studio/motion'
-import { editPose, movePose } from './studio/pose'
+import { emptyMotion, fitStudioHold, holdCurve, keyPose, motionLibrary, poseAt, restoreTracks, retarget, setKey, shiftKey } from './studio/motion'
+import { editPose, limb, movePose } from './studio/pose'
 import type { PoseEdits } from './studio/pose'
 import { characterHeight, defaultHand, fitProp, holdPose, propSocket } from './studio/grip'
 import { autoWeights, analyze } from './studio/worker'
@@ -16,7 +18,7 @@ import type { Input } from './studio/import'
 import type { Format, Include } from './studio/export'
 
 export type ImportKind = 'import' | 'motion' | 'prop'
-export type Dialog = ImportKind | 'review' | 'export' | 'add' | 'rename' | 'remove' | 'fit' | 'bind' | 'help' | 'reset' | 'clip' | 'newClip' | 'discard' | 'hold' | null
+export type Dialog = ImportKind | 'review' | 'export' | 'add' | 'fingers' | 'rename' | 'remove' | 'fit' | 'bind' | 'help' | 'reset' | 'clip' | 'newClip' | 'discard' | 'hold' | null
 export type Pick = { part: number; vertex: number }
 // History shares unchanged geometry, motion tracks and skin arrays. Full-mesh
 // paint snapshots are the expensive part, especially on large imported models.
@@ -69,6 +71,7 @@ export function useStudio() {
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
   const [resetCamera, setResetCamera] = useState(0)
+  const [focus, setFocus] = useState<{ id: number; top?: boolean } | null>(null)
   const [drawer, setDrawer] = useState<'left' | 'right' | null>(null)
   const [compactTimeline, setCompactTimeline] = useState(false)
   const past = useRef<Project[]>([]), future = useRef<Project[]>([])
@@ -136,7 +139,7 @@ export function useStudio() {
   }
   function open(value: Dialog) {
     if (value === 'prop' && !bone) { notify('Add a bone before attaching a prop.'); return }
-    if (value === 'add' && project.bones.length >= MAX_BONES) { notify(`Limit: ${MAX_BONES} bones.`); return }
+    if ((value === 'add' || value === 'fingers') && project.bones.length >= MAX_BONES) { notify(`Limit: ${MAX_BONES} bones.`); return }
     if (value === 'fit') {
       try { setFit(initialFit(project.parts)) }
       catch (e) { notify((e as Error).message); return }
@@ -200,17 +203,44 @@ export function useStudio() {
     id = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(id)
   }, [playing, clip, loop, speed])
-  function key(remove = false, id?: number) {
-    if (id === undefined && editingProp) return
-    id ??= selected
+  function poseGroup(id: number) {
+    const chain = locked ? limb(project.bones, id) : null
+    const ids = chain ? [chain.upper, chain.bend, chain.end] : [id]
+    if (mirror) for (const i of [...ids]) {
+      const other = mirrorIndex(project.bones, i)
+      if (other >= 0 && !ids.includes(other)) ids.push(other)
+    }
+    return ids
+  }
+  const restoreIds = clip && bone && mode === 'Animate' && !editingProp ? poseGroup(selected).filter(i => clip.layers?.[i]) : []
+  function restoreMotion() {
+    if (restoreIds.length) updateClip(restoreTracks(clip, restoreIds))
+  }
+  // Moving or deleting a hand/foot pose from its endpoint also acts on its
+  // keyed IK parents, never on unrelated source keys sharing the same frame.
+  function keyedGroup(id: number, at: number) {
+    if (!clip.layers?.[id]) return [id]
+    return poseGroup(id).filter(i => clip.layers?.[i] && clip.tracks[i].some(k => k.frame === at))
+  }
+  function key(remove = false, track?: number) {
+    if (track === undefined && editingProp) return
+    const id = track ?? selected
     if (!clip || !project.bones[id]) { notify('Choose a bone and a clip first.'); return }
     setMode('Animate'); play(false)
-    if (remove && !clip.tracks[id]?.some(k => k.frame === frame)) return
-    updateClip(setKey(clip, id, frame, remove ? undefined : sample(clip.tracks[id], frame)))
+    if (remove) {
+      if (!clip.tracks[id]?.some(k => k.frame === frame)) return
+      const ids = keyedGroup(id, frame)
+      updateClip(ids.reduce((c,i) => setKey(c, i, frame), clip))
+    } else {
+      const ids = track === undefined || clip.poseMode ? poseGroup(id) : [id]
+      const current = mode === 'Animate' ? pose : poseAt(project.bones, clip, frame)
+      updateClip(keyPose(clip, project.bones, frame, new Map(ids.map(i => [i, current[i]]))))
+    }
   }
   function moveKey(id: number, from: number, to: number) {
     if (!clip || from === to) return
-    updateClip(shiftKey(clip, id, from, to)); select(id); scrub(to)
+    updateClip(keyedGroup(id, from).reduce((c,i) => shiftKey(c, i, from, to), clip))
+    select(id); scrub(to)
   }
   function targetPose(id: number, target: Point) {
     return movePose(project.bones, pose, id, target, mirror, project.prop?.bone === id)
@@ -218,25 +248,28 @@ export function useStudio() {
   function localPose(local: Transform) {
     return editPose(project.bones, pose, selected, local, mirror, locked)
   }
-  function commitPose(edits: PoseEdits) {
+  function commitPose(edits: PoseEdits, channel?: keyof Transform | 'all') {
     if (!clip) { notify('Create a clip first.'); return }
     if (!edits.size) return
-    updateClip(keyPose(clip, project.bones, frame, edits))
+    updateClip(keyPose(clip, project.bones, frame, edits, channel))
   }
   function resetPose() {
     const edits: PoseEdits = new Map([[selected, bone]])
     if (reflected >= 0) edits.set(reflected, project.bones[reflected])
-    commitPose(edits)
+    commitPose(edits, 'all')
   }
-  function transform(local: Transform) {
+  function restPose(id: number, local: Transform) {
+    return editRest(project.bones, id, local, mirror ? mirrorIndex(project.bones, id) : -1, keepChildren)
+  }
+  function transform(local: Transform, channel?: keyof Transform) {
     if (!bone) return
     if (!locked && local.scale.some(n => n < .001 || !Number.isFinite(n))) { notify('Scale must be positive.'); return }
     if (editingProp && project.prop) {
       update({ ...project, prop: { ...project.prop, grip: local } })
     } else if (mode === 'Animate') {
-      commitPose(localPose(local))
+      commitPose(localPose(local), channel)
     } else {
-      update({ ...project, bones: editRest(project.bones, selected, local, reflected, keepChildren) })
+      update({ ...project, bones: restPose(selected, local) })
     }
   }
   function attachProp(name: string, parts: Part[], id: number) {
@@ -278,9 +311,37 @@ export function useStudio() {
     const next = jointName(name, [...project.bones, ...project.parts].filter(b => b !== bone).map(b => b.name))
     update({ ...project, bones: project.bones.map((b, i) => i === selected ? { ...b, name: next } : b) })
   }
-  function add(name: string, parent: number) {
-    update(insertBone(project, name, parent)); select(project.bones.length); setMode('Rig')
-    selectTool('translate'); open(null); notify('Bone added. Bind weights when placement is complete.')
+  function focusJoint() {
+    if (!bone) return
+    setFocus({ id: selected }); setDrawer(null)
+  }
+  function resizeBone(length: number) {
+    if (mode !== 'Rig' || !bone || bone.parent < 0 || length <= 0) return
+    transform(resizedBone(project.bones, selected, limit(length, .0001, 1e6)))
+  }
+  function finishAdd(next: Project, tool: Tool) {
+    update(next); select(project.bones.length); setMode('Rig'); setTool(tool)
+    setPicked(null); setDisplay(d => ({ ...d, skeleton: true })); open(null)
+  }
+  function add(name: string, parent: number, length?: number) {
+    finishAdd(insertBone(project, name, parent, length), 'translate')
+    notify('Bone added. Paint or calculate weights after placement.')
+  }
+  function extend() {
+    if (!bone || mode !== 'Rig') return
+    try {
+      const next = extendBone(project, selected, mirror)
+      finishAdd(next, 'select')
+      notify(`${next.bones.length - project.bones.length === 2 ? 'Paired bones' : 'Bone'} added. Drag the tip or edit Length.`)
+    } catch (e) { notify((e as Error).message) }
+  }
+  function fingers(options: FingerOptions) {
+    try {
+      const result = addFingerChains(project, options)
+      finishAdd(result.project, 'select')
+      setFocus({ id: project.bones.length, top: result.top })
+      notify(`${result.total} joints added. ${result.weighted ? 'Check Weights, then press F for the full rig.' : 'Paint or calculate weights to connect them to the mesh.'}`)
+    } catch (e) { notify((e as Error).message) }
   }
   function remove() {
     const next = removeBone(project, selected)
@@ -375,10 +436,10 @@ export function useStudio() {
     display, toggleDisplay, brush, setBrush, picked, setPicked, mirror, setMirror, keepChildren, setKeepChildren,
     fit, setFit, fitBones, pins, pairPins, setPairPins, pinJoint, clearPins: () => setPins(new Map()),
     dialog, open, review, busy, notice, notify, resetCamera, drawer, setDrawer,
-    compactTimeline, setCompactTimeline, undo, canUndo: !!past.current.length, canRedo: !!future.current.length,
+    focus, focusJoint, restPose, resizeBone, extend, fingers, compactTimeline, setCompactTimeline, undo, canUndo: !!past.current.length, canRedo: !!future.current.length,
     editingProp, selectProp, attachProp, changeHand, removeProp, keyHold,
     locked, toggleLock: () => { setLockLengths(!lockLengths); setTool('select') },
-    targetPose, localPose, commitPose, resetPose, transform, parent, renameBone, add, remove, paint, changeWeight, bindRig, loadLibrary, read, acceptImport, save,
+    restoreMotion, canRestore: !!restoreIds.length, targetPose, localPose, commitPose, resetPose, transform, parent, renameBone, add, remove, paint, changeWeight, bindRig, loadLibrary, read, acceptImport, save,
     unsaved: changed.current, reset: () => replace(atlas()),
   }
 }

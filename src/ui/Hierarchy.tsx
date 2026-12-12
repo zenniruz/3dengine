@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bone, Box, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Eye, EyeOff, FilePlus2, ListTree,
+import { Bone, Box, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Eye, EyeOff, FilePlus2, Hand, ListTree,
   Plus, Search, Triangle, WandSparkles, Waypoints, X, Play, Pause, Music2, Clapperboard, Pencil, FileUp } from 'lucide-react'
 import type { Studio } from '../useStudio'
 import { FPS } from '../studio/rig'
@@ -32,9 +32,22 @@ export function Hierarchy({ s }: { s: Studio }) {
   const eye = (what: 'mesh' | 'skeleton' | 'prop') => <IconButton icon={s.display[what] ? Eye : EyeOff} size={15} label={`${s.display[what] ? 'Hide' : 'Show'} ${what}`} onClick={() => s.toggleDisplay(what)} />
   const showMotions = s.mode === 'Animate' && clips
   const panel = useRef<HTMLElement>(null)
+  const count = useRef(p.bones.length)
+  useEffect(() => {
+    // A child created under a filtered/collapsed parent should be visible.
+    if (p.bones.length > count.current) {
+      search('')
+      setFold(old => {
+        const next = new Set(old); next.delete(-1); next.delete(-2)
+        for (let i = s.selected; i >= 0; i = p.bones[i].parent) next.delete(i)
+        return next
+      })
+    }
+    count.current = p.bones.length
+  }, [p.bones, s.selected])
   useEffect(() => {
     panel.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
-  }, [s.selected, s.editingProp, s.clipIndex, showMotions, s.drawer])
+  }, [s.selected, s.editingProp, s.clipIndex, showMotions, s.drawer, fold])
   return <aside ref={panel} inert={!!s.fitBones} className={`left-panel panel ${s.drawer === 'left' ? 'open' : ''}`} aria-label="Scene panel">
     {s.mode === 'Animate' && <div className="panel-tabs"><button className={clips ? 'chosen' : ''} onClick={() => setClips(true)}>Clips</button>
       <button className={!clips ? 'chosen' : ''} onClick={() => setClips(false)}>Hierarchy</button></div>}
@@ -44,7 +57,7 @@ export function Hierarchy({ s }: { s: Studio }) {
         <ListTree size={17} /> Hierarchy <span className="grow" />
         <IconButton icon={fold.size ? ChevronsUpDown : ChevronsDownUp} label={fold.size ? 'Expand all' : 'Collapse all'}
           onClick={() => setFold(fold.size ? new Set() : new Set(children.keys()))} />
-        <IconButton icon={Plus} size={17} label="Add bone" onClick={() => s.open('add')} />
+        {s.mode !== 'Rig' && <IconButton icon={Plus} size={17} label="Add bone" onClick={() => s.open('add')} />}
       </>}
       <IconButton className="drawer-only" icon={X} label="Close hierarchy" onClick={() => s.setDrawer(null)} />
     </div>
@@ -85,9 +98,15 @@ export function Hierarchy({ s }: { s: Studio }) {
           </div>)}
         </>}
         {query && !rows.length && <div className="empty">No matching bones.</div>}
-        {!p.bones.length && !query && <div className="empty">No bones yet. Fit a humanoid template or use + to start a custom rig.</div>}
+        {!p.bones.length && !query && <div className="empty">No bones yet. Fit a humanoid template or use Add bone to start a custom rig.</div>}
       </div>
-      <div className="panel-bottom"><button className="button wide accent-outline" onClick={() => s.open('fit')}><WandSparkles size={16}/> Auto-rig</button></div>
+      <div className="panel-bottom">
+        {s.mode === 'Rig' && <div className="rig-buttons">
+          <button className="button" onClick={() => s.open('add')}><Plus size={15}/> Add bone</button>
+          <button className="button" disabled={!s.bone} onClick={() => s.open('fingers')} title="Create finger chains on a hand"><Hand size={15}/> Fingers</button>
+        </div>}
+        <button className="button wide accent-outline" onClick={() => s.open('fit')}><WandSparkles size={16}/> Auto-rig</button>
+      </div>
     </>}
   </aside>
 }

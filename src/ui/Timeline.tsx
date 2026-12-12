@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
-import { Bone, ChevronDown, ChevronUp, Clapperboard, Diamond, DiamondPlus, Film,
+import { Bone, ChevronDown, ChevronUp, Clapperboard, Diamond, DiamondPlus, Film, Layers,
   Pause, Play, Plus, Repeat2, Settings2, SkipBack, SkipForward, StepBack, StepForward } from 'lucide-react'
 import type { Studio } from '../useStudio'
 import { FPS, limit } from '../studio/rig'
@@ -27,7 +27,7 @@ export function Timeline({ s }: { s: Studio }) {
   const marks = Array.from({ length: Math.floor(length / step) + 1 }, (_,i) => i * step)
   const ids = s.project.bones.map((_,i) => i).filter(i => clip?.tracks[i] || i === s.selected)
   if (clip && s.selected >= 0 && !clip.tracks[s.selected]) { ids.splice(ids.indexOf(s.selected), 1); ids.unshift(s.selected) }
-  const dense = (id: number) => ids.length > 60 || (clip?.tracks[id]?.length ?? 0) > 60
+  const dense = (id: number) => (ids.length > 60 && !clip?.layers?.[id]) || (clip?.tracks[id]?.length ?? 0) > 60
   function locate(e: PointerEvent) {
     const r = ruler.current!.getBoundingClientRect()
     return limit(Math.round((e.clientX - r.left) / r.width * length), 0, length)
@@ -58,7 +58,7 @@ export function Timeline({ s }: { s: Studio }) {
   }
   useEffect(() => {
     tracks.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
-  }, [s.selected, s.editingProp, s.compactTimeline, s.clipIndex])
+  }, [s.selected, s.editingProp, s.compactTimeline, s.clipIndex, ids.indexOf(s.selected)])
   useEffect(() => {
     if (!ruler.current) return
     const observer = new ResizeObserver(([entry]) => setSpace(entry.contentRect.width))
@@ -105,7 +105,8 @@ export function Timeline({ s }: { s: Studio }) {
       </div>
       <div ref={tracks} className="track-scroll scroll">
         {ids.map(id => <div className={`track ${!s.editingProp && id === s.selected ? 'selected' : ''}`} key={id}>
-          <div className="track-label"><button onClick={() => s.select(id)}><Bone size={14} /><span>{s.project.bones[id].name}</span></button>
+          <div className="track-label"><button onClick={() => s.select(id)} title={clip.layers?.[id] ? 'Pose keys override the original motion' : undefined}>
+            {clip.layers?.[id] ? <Layers size={14} className="pose-layer"/> : <Bone size={14} />}<span>{s.project.bones[id].name}</span></button>
             <button className="track-add" title={`${clip.tracks[id]?.some(k=>k.frame === frame) ? 'Remove' : 'Insert'} key on ${s.project.bones[id].name}`} onClick={() => {
               s.select(id); s.key(clip.tracks[id]?.some(k => k.frame === frame), id)
             }}><Diamond size={11} fill={clip.tracks[id]?.some(k=>k.frame === frame) ? 'currentColor' : 'none'} /></button></div>

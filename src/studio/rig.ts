@@ -7,7 +7,16 @@ export interface Transform { position: Point; rotation: Rotation; scale: Point }
 // Joint indices also index the bind matrices and skin buffers. Tree order is independent.
 export interface Joint extends Transform { name: string; parent: number }
 export interface Key extends Transform { frame: number }
-export interface Motion { name: string; frames: number; tracks: Record<number, Key[]> }
+// A manual pose can take over just the rotations on an animated limb. Its
+// original keys remain available to sample untouched channels and to restore.
+export interface PoseLayer { original: Key[]; channels: (keyof Transform)[] }
+export interface Motion {
+  name: string
+  frames: number
+  tracks: Record<number, Key[]>
+  poseMode?: boolean
+  layers?: Record<number, PoseLayer>
+}
 export interface Part { name: string; geometry: BufferGeometry; material: Material | Material[] }
 export interface Skin { joints: Uint16Array; weights: Float32Array; painted: Uint8Array }
 // A prop is a rigid object, separate from the skin. The socket is expressed
