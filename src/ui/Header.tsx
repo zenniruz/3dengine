@@ -32,7 +32,8 @@ export function Header({ s }: { s: Studio }) {
   </header>
 }
 export function Footer({ s }: { s: Studio }) {
-  const { vertices, triangles } = counts(s.project.parts)
+  const { parts, prop } = s.project
+  const { vertices, triangles } = counts(prop ? [...parts, ...prop.parts] : parts)
   return <footer inert={!!s.fitBones}>
     <div className="metrics"><span className="ready"><i />{s.playing ? `Playing · ${FPS * s.speed} fps` : 'Ready'}</span>
       <span className="divider" />{s.project.bones.length} bones<span>·</span>{vertices.toLocaleString('en-US')} vertices<span>·</span>{triangles.toLocaleString('en-US')} tris</div>

@@ -1,6 +1,6 @@
 # Rigflow · 3dengine
 
-A browser-based character rigging and animation editor. Open a character, fit a skeleton, correct its skin weights, key poses, and download an animated GLB. The starting project is **Atlas-01**, an original, procedurally built robot you can edit immediately.
+A browser-based character rigging and animation editor. Open a character, fit a skeleton, correct its skin weights, pose its limbs, attach a prop, and download an animated GLB. The starting project is **Atlas-01**, an original, procedurally built robot you can edit immediately.
 
 **Hosting on a small server?** Go to [Deploy to Ubuntu on EC2 (4 GB RAM, 20 GB disk)](#deploy-to-ubuntu-on-ec2-4-gb-ram-20-gb-disk). The server only serves static files. It does not receive character uploads, calculate weights, or render frames.
 
@@ -31,11 +31,11 @@ npx playwright install chromium         # one-time browser install
 npm run test:browser                    # builds, starts a temporary preview, runs tests, stops it
 ```
 
-On a new Linux development machine you may need `npx playwright install --with-deps chromium` instead. An existing Chromium binary can be selected with `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. The tests exercise the editor in Chromium, including the Web Worker, painting, undo/redo, local OBJ materials and images, and animated GLB download and reimport. They validate exported GLBs with the Khronos glTF Validator. You do **not** need a browser installed on the EC2 host.
+On a new Linux development machine you may need `npx playwright install --with-deps chromium` instead. An existing Chromium binary can be selected with `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. The tests exercise the editor in Chromium, including the Web Worker, painting, constrained joint drags, mirrored edits, held props, undo/redo, local OBJ materials and images, and animated GLB download and reimport. They validate exported GLBs with the Khronos glTF Validator. You do **not** need a browser installed on the EC2 host.
 
 ## Using the studio
 
-**Work lives in the current tab.** There are no accounts, cloud project storage, or background saves. Export before refreshing or switching characters. `Ctrl/Cmd + S` downloads the current character with all nonempty clips as GLB. Reopen it with **Import**. History, editor settings, pinned landmarks and the mask of which vertices were hand-painted are session-only; the resulting joints and weights are exported.
+**Work lives in the current tab.** There are no accounts, cloud project storage, or background saves. Export before refreshing or switching characters. `Ctrl/Cmd + S` downloads the current character, its held prop and all nonempty clips as GLB. Reopen it with **Import**. History, editor settings, pinned landmarks and the mask of which vertices were hand-painted are session-only; the resulting joints and weights are exported.
 
 ### 1. Import and check a model
 
@@ -59,10 +59,25 @@ Select a bone and enter **Weights**. Blue means no influence, red means full inf
 
 Automatic binding uses distance falloff from bone segments, with up to four influences per vertex. It is not a heat-diffusion or collision solver. Check joints, accessories, fingers and surfaces close together. The brush acts in a 3D radius, so a large dab can reach the other side of a thin surface. Each stroke is undoable. **Preserve painted vertices** keeps corrected rows during a rebind in this session.
 
-### 4. Animate and export
+### 4. Animate without stretching the rig
 
 - Switch to **Animate** to preview Idle, Walk, Run, Jump, Crouch, Aim, Shoot, Reload and Death on Atlas or a generated rig. They are editable starting poses and motion curves, not motion capture or contact-corrected simulations. Use **Clips → Add motions** for the built-in set on another rig or select an animated GLB, glTF or FBX. The mapper uses normalized names, common humanoid aliases, rest orientations and scaled root/hip movement. Unmatched joints inherit their parent motion. Rename corresponding joints if needed; check feet, orientation and proportions.
-- Use **New clip** for a blank animation. Scrub the ruler, select a bone and change a transform to insert a key. The channel diamond inserts/removes a key at the playhead. Drag an existing diamond to retime it; moving onto another key on that track replaces it. Clip settings can rename, retime or delete a clip. The editor uses **24 fps**; the playback rate control changes preview speed, not export timing.
+- Use **New clip** for a blank animation. Scrub to a frame and drag a joint **dot** in the viewport with Select (`Q`), or use Move (`W`) for an axis. Orbit to change the drag plane. The inspector also accepts a **Target** in world coordinates. Release to key the edit, or press `Esc` during a drag to cancel. A first pose edit on an empty track after frame zero also keys its starting pose at zero.
+- **Lock bone lengths** is on by default. Drag a hand or foot to bend the two adjacent limb segments (inverse kinematics, or IK). The endpoint stops at its reach limit. A dashed line shows the gap to an unreachable target. The solver keys the chain together; one Undo reverses the whole drag, including its mirror. Feet and the prop hand keep their orientation during these moves. A free hand follows the forearm.
+- Move the root to translate the whole character. Moving another joint, such as an elbow, turns its parent toward the target. Use **Rotate** (`E`) for direct control over the selected joint. These operations use the existing weights and do not edit the rest pose. **Rig** still allows rest-position and scale changes.
+- The lock does not rewrite translation or scale already authored in a clip. Turn it off only for intentional free transforms, which can stretch the mesh. Use **Key rest pose** on a selected bone to restore its local rest transform at the playhead.
+- The channel diamond inserts/removes an individual key. Drag a diamond to retime it; moving onto another key on that track replaces it. Clip settings can rename, retime or delete a clip. The editor uses **24 fps**; the playback rate control changes preview speed, not export timing.
+
+### 5. Hold a second model
+
+1. Try **Animate → Aim → Add prop → Try demo camera** on Atlas. Press `B` to hide the skeleton for a clearer preview. On narrow screens, open the inspector with the sliders button.
+2. For your own object, use **Add prop** in the Animate inspector or **Import → Held prop**. Select one GLB, glTF, FBX or OBJ with its dependencies, separately from the character. Choose either hand or another bone. The object is centered and sized relative to the character. Its parts and materials stay together as a single rigid attachment; its own skeleton and clips are not imported. Adding or replacing it does not replace your character or its motions.
+3. In **Held prop**, use the Move, Rotate and Scale gizmos or type the grip offset, rotation and scale. These are adjustments relative to the attachment, shared across all clips, not bone keys. You can change the attachment bone, reset the grip, hide, replace or remove the prop. Switch back to **Pose** or select a bone to edit the character.
+4. **Key hold pose** poses both arms at the current frame. For **Aim**, **Shoot** and **Reload**, **Fit clip** can refit both hands throughout the current motion after resizing a prop or reopening an older clip. It asks before replacing arm rotations. Both actions are undoable and require recognizable left/right arm chains, e.g. `UpperArm_R → Forearm_R → Hand_R` and their `_L` partners. Only one hand actually parents the prop. Check the other palm, wrist angles and fingers, especially for unusual shapes; fine-tune with normal pose keys.
+
+### 6. Export
+
+- **Include held prop** is checked by default, independent of the viewport eye icon. The attachment uses ordinary child nodes under the chosen bone. Rigflow GLB/glTF files also store a marker so reopening restores separate grip controls. Other tools can strip this metadata. FBX is not an editable grip interchange format.
 - **Export** a binary **GLB**, embedded JSON **glTF**, or experimental **FBX**. Choose all clips, the current clip, or the rest pose. Empty tracks are skipped. The download is built from a separate bind-pose scene, excluding grid, lights, gizmos, weight colors and UI. Sparse keys may gain endpoint samples to preserve clip duration.
 - **Keep GLB as the master copy.** FBX uses a browser exporter with a Blender preset, not Blender running on the server. Axis conventions, physical scale, animation names, vertex splitting and texture fidelity can vary. Check playback in the destination engine. If FBX is required for production, an alternative is to import the GLB into desktop Blender, check the actions and bind pose, and export FBX for that specific engine.
 
@@ -73,20 +88,20 @@ Automatic binding uses distance falloff from bone segments, with up to four infl
 | Drag empty space / right-drag / wheel | Orbit / pan / zoom |
 | Axis widget or camera menu / `F` | Snap view / frame character |
 | `1`, `2`, `3` | Rig, Weights, Animate |
-| `Q`, `W`, `E`, `R` | Select, move, rotate, scale |
+| `Q`, `W`, `E`, `R` | Select, move, rotate, scale (props, Rig, or unlocked bone edits) |
 | `G`, `B`, `/` | Grid, skeleton, search visible hierarchy |
 | `Space`, `←`, `→` | Play/pause, previous/next frame |
-| `K`, `Delete` | Insert key, remove current key in Animate; Delete in Rig asks to delete the bone |
+| `K`, `Delete` | Insert key, remove current key for the selected bone in Animate; Delete in Rig asks to delete the bone |
 | `Shift` + paint / `Alt` + click | Subtract / sample a vertex |
 | `Ctrl/Cmd + Z`, `Ctrl/Cmd + Shift + Z` | Undo / redo |
 | `Ctrl/Cmd + S`, `?` | Download GLB / shortcuts |
 
 ### Scope and limits
 
-- One working character, possibly with multiple mesh parts. The template has no individual finger, facial or IK controls. There is no physics, automatic floor-contact correction, server renderer or Blender backend.
+- One working character and one rigid prop, each possibly with multiple meshes. The 21-joint template has no separate fingers or face controls. Hold poses can gently curl recognizable finger chains on imported rigs. IK authors regular rotation keys; it is not a persistent constraint, joint-limit simulation, collision solver or automatic floor-contact system. Unusual rigs, nonuniform inherited scales and imperfect skin weights can still cause distortion. There is no server renderer or Blender backend.
 - Guardrails per import: 100 MiB total, 500,000 vertex entries, one million triangles, 512 joints and a 350,000 joint-sample processing budget. Sparse frame-aligned linear curves keep their key times; other supported bone curves are sampled. Very large textures, compressed input and dense clips can still exceed client memory. Use trusted files; simplify geometry or reduce texture size if necessary.
 - Only the first four skin influences are imported and normalized. The editor stores joint translation, quaternion rotation and scale. Arbitrary scene nodes, authored controls/constraints, morph animation, advanced shaders, texture extensions and object-only animation are not guaranteed to round-trip. Bake complex rigs down to deform bones and use standard PBR materials with PNG/JPEG images. Keep the original source files.
-- The undo stack keeps up to 35 edits with a separate budget for skin snapshots; large paint strokes can shorten it. Mirroring is geometric, not topology pairing. Use a centered, symmetric bind pose for best results.
+- The undo stack keeps up to 35 edits with a separate budget for skin snapshots and prop geometry; large edits can shorten it. Mirroring is geometric, not topology pairing. Use a centered, symmetric bind pose for best results.
 
 ## Deploy to Ubuntu on EC2 (4 GB RAM, 20 GB disk)
 
@@ -280,7 +295,7 @@ readlink -f "$base/current"
 
 ## Project layout
 
-- `src/studio/` — project and joint math, original Atlas geometry, pose curves, retargeting, file conversion, skinning and topology Worker.
+- `src/studio/` — project and joint math, original Atlas and camera geometry, IK, grip fitting, pose curves, retargeting, file conversion, skinning and topology Worker.
 - `src/view/` — Three.js renderer, camera, transform gizmos, overlay picking and brush.
 - `src/ui/`, `src/useStudio.ts` — workbench components, commands, history, file jobs and playback.
 - `tests/` — unit and Playwright tests. Fixtures are built in memory, not downloaded.

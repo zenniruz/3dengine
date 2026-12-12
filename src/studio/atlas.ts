@@ -6,6 +6,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { emptySkin, origin, vec } from './rig'
 import type { Joint, Point, Project } from './rig'
 import { motionLibrary } from './motion'
+import { characterHeight } from './grip'
 
 // Atlas is built in bind space. Every plate belongs to an actual editable joint;
 // merging here keeps the hundreds of small mechanical details to two draw calls.
@@ -255,5 +256,5 @@ export function atlas(): Project {
     b.ids.forEach((id, i) => { skin.joints[4 * i] = id; skin.weights[4 * i] = 1 })
     return skin
   })
-  return { name: 'Atlas-01', parts, skins, bones, clips: motionLibrary(bones, 2) }
+  return { name: 'Atlas-01', parts, skins, bones, clips: motionLibrary(bones, characterHeight(parts)) }
 }

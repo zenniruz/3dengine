@@ -1,8 +1,9 @@
 import {
-  Bone, BufferAttribute, Mesh, Scene, Skeleton, SkinnedMesh, Texture,
+  Bone, BufferAttribute, Group, Mesh, Scene, Skeleton, SkinnedMesh, Texture,
 } from 'three'
 import type { Object3D } from 'three'
-import type { Part, Project, Skin, Transform } from './rig'
+import { jointName } from './rig'
+import type { HeldProp, Part, Project, Skin, Transform } from './rig'
 
 export function setLocal(node: Object3D, t: Transform) {
   node.position.fromArray(t.position)
@@ -24,18 +25,19 @@ export function setSkin(mesh: Mesh, skin: Skin) {
   assign('skinWeight', skin.weights)
 }
 
-// Materials and image sources belong to the project, not a throwaway preview
-// or export scene. Dispose them only when replacing the whole character.
-export function disposeParts(parts: Part[]) {
-  const materials = new Set(parts.flatMap(p => p.material))
-  const textures = new Set<Texture>()
-  for (const material of materials) {
-    for (const value of Object.values(material)) if (value instanceof Texture) textures.add(value)
-    material.dispose()
-  }
-  textures.forEach(t => t.dispose())
-  for (const image of new Set([...textures].map(t => t.image))) {
-    if (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) image.close()
+// Materials can be shared by a reimported prop and character. Keep assets
+// alive until neither the project nor its undo/redo history references them.
+export function disposeParts(parts: Part[], keep: Part[] = []) {
+  const materials = (list: Part[]) => new Set(list.flatMap(p => p.material))
+  const textures = (list: Part[]) => new Set([...materials(list)].flatMap(m =>
+    Object.values(m).filter((v): v is Texture => v instanceof Texture)))
+  const retained = materials(keep), inUse = textures(keep)
+  const images = new Set([...inUse].map(t => t.image))
+  for (const m of materials(parts)) if (!retained.has(m)) m.dispose()
+  const released = textures(parts)
+  for (const t of released) if (!inUse.has(t)) t.dispose()
+  for (const image of new Set([...released].map(t => t.image))) {
+    if (!images.has(image) && typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) image.close()
   }
   parts.forEach(p => p.geometry.dispose())
 }
@@ -64,9 +66,40 @@ export function assemble(project: Project) {
     root.add(m)
     return m
   })
+  // Use real transform nodes under the chosen bone. Any glTF player follows
+  // the attachment, with no duplicated animation or special runtime logic.
+  const socket = new Group(), grip = new Group()
+  socket.add(grip)
+  const propMeshes: Mesh[] = []
+  let loaded: Part[] | undefined
+  function setProp(prop?: HeldProp) {
+    if (loaded !== prop?.parts) {
+      propMeshes.forEach(m => m.geometry.dispose())
+      propMeshes.length = 0; grip.clear(); socket.removeFromParent()
+      loaded = prop?.parts
+      if (prop) {
+        const names = [...bones, ...meshes].map(o => o.name)
+        socket.name = jointName('Rigflow_Socket', names); names.push(socket.name)
+        socket.userData.rigflowProp = { version: 1, name: prop.name }
+        grip.name = jointName(prop.name, names); names.push(grip.name)
+        for (const part of prop.parts) {
+          const mesh = new Mesh(part.geometry.clone(), part.material)
+          mesh.name = jointName(part.name, names); names.push(mesh.name)
+          propMeshes.push(mesh); grip.add(mesh)
+        }
+      }
+    }
+    if (!prop) return
+    const bone = bones[prop.bone]
+    if (socket.parent !== bone) bone.add(socket)
+    setLocal(socket, prop.socket); setLocal(grip, prop.grip)
+  }
+  setProp(project.prop)
+  root.updateMatrixWorld(true)
   const dispose = () => {
     skeleton?.dispose()
     meshes.forEach(m => m.geometry.dispose())
+    setProp(undefined)
   }
-  return { root, skeleton, bones, meshes, dispose }
+  return { root, skeleton, bones, meshes, socket, grip, propMeshes, setProp, dispose }
 }

@@ -6,13 +6,14 @@ import type { AnimationClip, BufferGeometry, Material } from 'three'
 import { bounds, counts, delta, emptySkin, FPS, jointName, MAX_BONES, MAX_SAMPLES, origin, quat, uniqueName, vec, worldLocal } from './rig'
 import type { Joint, Key, Motion, Part, Project, Skin } from './rig'
 import { retarget } from './motion'
+import { localOf } from './scene'
 
 const modelFile = /\.(glb|gltf|fbx|obj)$/i
 export interface Input { project: Project; notes: string[] }
 
 /** A file set is a closed resource namespace. Do not let a glTF, MTL or FBX
  * resolve arbitrary HTTP(S) URLs or ../ paths against the hosting origin. */
-export async function readFiles(files: File[], target?: Project): Promise<Input> {
+export async function readFiles(files: File[], target?: Project | 'prop'): Promise<Input> {
   const primary = files.filter(f => modelFile.test(f.name))
   if (primary.length !== 1) throw new Error('Choose one GLB, glTF, FBX or OBJ file and all of its supporting files.')
   if (files.reduce((n, f) => n + f.size, 0) > 100 * 1024 ** 2) throw new Error('This file set exceeds the 100 MiB local import limit.')
@@ -72,7 +73,9 @@ export async function readFiles(files: File[], target?: Project): Promise<Input>
     manager.itemEnd('model'); await completed
     if (missing) throw new Error(missing)
     if (failed) throw new Error('A texture or buffer failed to load. Check that all supporting files are included.')
-    const data = convert(root, clips, file.name.replace(modelFile, ''), notes, !!target)
+    const name = file.name.replace(modelFile, '')
+    if (target === 'prop') return { project: convert(root, [], name, notes, false, true), notes }
+    const data = convert(root, clips, name, notes, !!target)
     if (!target) return { project: data, notes }
     if (!data.clips.length) throw new Error('No skeletal clips found in this file.')
     if (data.clips.reduce((n, c) => n + (c.frames + 1) * target.bones.length, 0) > MAX_SAMPLES) {
@@ -114,14 +117,15 @@ function addTangents(geometry: BufferGeometry, material: Material | Material[]) 
     attr.setXYZW(i, t.x, t.y, t.z, 1)
   }
 }
-function baked(mesh: Mesh): BufferGeometry {
+function baked(mesh: Mesh, inverse?: Matrix4): BufferGeometry {
   const geometry = mesh.geometry.clone()
-  geometry.applyMatrix4(mesh.matrixWorld)
+  const transform = inverse ? inverse.clone().multiply(mesh.matrixWorld) : mesh.matrixWorld
+  geometry.applyMatrix4(transform)
   const pos = mesh.geometry.attributes.position, points = new Float32Array(pos.count * 3)
   const v = new Vector3()
   for (let i = 0; i < pos.count; i++) {
-    if (mesh instanceof SkinnedMesh) mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld)
-    else v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+    if (mesh instanceof SkinnedMesh) mesh.getVertexPosition(i, v).applyMatrix4(transform)
+    else v.fromBufferAttribute(pos, i).applyMatrix4(transform)
     if (!Number.isFinite(v.x + v.y + v.z)) throw new Error('The model contains invalid coordinates.')
     v.toArray(points, i * 3)
   }
@@ -160,11 +164,29 @@ function importWeights(m: Mesh, nodes: Object3D[]): Skin {
   return skin
 }
 
-export function convert(root: Object3D, clips: AnimationClip[], name: string, notes: string[], motionOnly = false): Project {
+// Only restore our tagged, rigid subtree. Other bone-parented meshes keep the
+// normal character import path (including their fallback bone influence).
+function attachment(nodes: Object3D[], meshes: Mesh[]) {
+  for (const [bone, node] of nodes.entries()) for (const socket of node.children) {
+    const tag = socket.userData.rigflowProp, grip = socket.children[0]
+    if (tag?.version !== 1 || typeof tag.name !== 'string' || socket.children.length !== 1) continue
+    if (!grip.matrixWorld.elements.every(Number.isFinite) || !grip.matrixWorld.determinant()
+      || !grip.scale.toArray().every(n => n > 0)) continue
+    const held = new Set<Mesh>()
+    let rigid = true
+    grip.traverse(o => {
+      if (o instanceof Bone || o instanceof SkinnedMesh) rigid = false
+      if (o instanceof Mesh && o.geometry.attributes.position) held.add(o)
+    })
+    if (rigid && held.size && held.size < meshes.length) return { bone, socket, grip, held, name: tag.name as string }
+  }
+}
+
+export function convert(root: Object3D, clips: AnimationClip[], name: string, notes: string[], motionOnly = false, rigid = false): Project {
   const meshes: Mesh[] = [], nodes: Object3D[] = []
   root.updateMatrixWorld(true)
   root.traverse(o => {
-    if (o instanceof Bone) nodes.push(o)
+    if (!rigid && o instanceof Bone) nodes.push(o)
     if (o instanceof Mesh && o.geometry.attributes.position) meshes.push(o)
   })
   // A clip-only glTF may have animated named transform nodes but no skin to
@@ -197,18 +219,28 @@ export function convert(root: Object3D, clips: AnimationClip[], name: string, no
     }
     return { name: safeName, parent, ...local }
   })
-  const parts = motionOnly ? [] : meshes.map(mesh => {
+  function part(mesh: Mesh, inverse?: Matrix4): Part {
     const { material } = mesh
     const partName = jointName(mesh.name || 'Mesh', names); names.push(partName)
-    return { name: partName, geometry: baked(mesh), material: Array.isArray(material) ? material.map(standard) : standard(material) }
-  })
+    return { name: partName, geometry: baked(mesh, inverse), material: Array.isArray(material) ? material.map(standard) : standard(material) }
+  }
+  const mount = motionOnly ? undefined : attachment(nodes, meshes)
+  const body = mount ? meshes.filter(m => !mount.held.has(m)) : meshes
+  const parts = motionOnly ? [] : body.map(m => part(m))
+  let prop: Project['prop']
+  if (mount) {
+    const inverse = mount.grip.matrixWorld.clone().invert()
+    prop = { name: mount.name, bone: mount.bone, socket: localOf(mount.socket), grip: localOf(mount.grip),
+      parts: [...mount.held].map(m => part(m, inverse)) }
+    notes.push(`Held prop: ${prop.name} on ${bones[prop.bone].name}.`)
+  }
   if (!motionOnly && (!counts(parts).triangles || bounds(parts).getSize(new Vector3()).length() < 1e-8)) throw new Error('No usable geometry was found.')
   if (meshes.some(m => m.geometry.attributes.joints_1)) notes.push('Only the first four influences per vertex will be used and normalized.')
   if (meshes.some(m => m.morphTargetInfluences?.length)) notes.push('Morph animation is not editable. Only bone clips will be imported.')
-  const skins = bones.length && !motionOnly ? meshes.map(m => importWeights(m, nodes)) : []
+  const skins = bones.length && !motionOnly ? body.map(m => importWeights(m, nodes)) : []
   const motions = readMotions(root, clips, nodes, bones)
   if (clips.length && !motions.length) notes.push('No compatible bone tracks were found. Object animation is not included.')
-  return { name, parts, bones, skins, clips: motions }
+  return { name, parts, bones, skins, clips: motions, prop }
 }
 
 function unchanged(a: Key, b: Key) {

@@ -58,7 +58,7 @@ export function Timeline({ s }: { s: Studio }) {
   }
   useEffect(() => {
     tracks.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
-  }, [s.selected, s.compactTimeline, s.clipIndex])
+  }, [s.selected, s.editingProp, s.compactTimeline, s.clipIndex])
   useEffect(() => {
     if (!ruler.current) return
     const observer = new ResizeObserver(([entry]) => setSpace(entry.contentRect.width))
@@ -88,7 +88,7 @@ export function Timeline({ s }: { s: Studio }) {
         <Select label="Playback speed" value={s.speed} onChange={n => s.setSpeed(Number(n))}>
           {[.25,.5,1,1.5,2].map(n => <option key={n} value={n}>{n * FPS} fps</option>)}
         </Select>
-        <button className="button key-button" title="Add keyframe (K)" aria-label="Add keyframe" disabled={!s.bone || !clip} onClick={() => s.key()}>
+        <button className="button key-button" title="Add keyframe (K)" aria-label="Add keyframe" disabled={!s.bone || !clip || s.editingProp} onClick={() => s.key()}>
           <DiamondPlus size={16}/><span>Keyframe</span></button>
         <IconButton icon={s.compactTimeline ? ChevronUp : ChevronDown} label={s.compactTimeline ? 'Expand timeline' : 'Collapse timeline'} onClick={() => s.setCompactTimeline(!s.compactTimeline)} />
       </div>
@@ -104,7 +104,7 @@ export function Timeline({ s }: { s: Studio }) {
         </div>
       </div>
       <div ref={tracks} className="track-scroll scroll">
-        {ids.map(id => <div className={`track ${id === s.selected ? 'selected' : ''}`} key={id}>
+        {ids.map(id => <div className={`track ${!s.editingProp && id === s.selected ? 'selected' : ''}`} key={id}>
           <div className="track-label"><button onClick={() => s.select(id)}><Bone size={14} /><span>{s.project.bones[id].name}</span></button>
             <button className="track-add" title={`${clip.tracks[id]?.some(k=>k.frame === frame) ? 'Remove' : 'Insert'} key on ${s.project.bones[id].name}`} onClick={() => {
               s.select(id); s.key(clip.tracks[id]?.some(k => k.frame === frame), id)

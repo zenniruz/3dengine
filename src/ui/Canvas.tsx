@@ -25,7 +25,7 @@ export function Canvas({ s }: { s: Studio }) {
     const keys = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).matches('input,select,textarea') || s.dialog || e.ctrlKey || e.metaKey) return
       if (e.key.toLowerCase() === 'f') viewport.current?.frame('Perspective')
-      if (e.key === 'Escape') setLarge(false)
+      if (e.key === 'Escape' && !viewport.current?.cancelTransform()) setLarge(false)
     }
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
@@ -38,7 +38,8 @@ export function Canvas({ s }: { s: Studio }) {
       <Box size={15} />{view}</Menu>
     <div className="tool-strip float-panel">
       {s.mode !== 'Weights' && tools.map(([name,Icon,label]) => <IconButton key={name} size={18} icon={Icon} label={label}
-        disabled={!s.bone} active={s.tool === name} onClick={() => s.selectTool(name)}/>)}
+        disabled={!s.bone || (name === 'scale' && s.locked) || (name !== 'select' && s.mode === 'Animate' && !s.editingProp && !s.clip)}
+        title={name === 'scale' && s.locked ? 'Scale is disabled while bone lengths are locked' : label} active={s.tool === name} onClick={() => s.selectTool(name)}/>)}
       {s.mode !== 'Weights' && <hr />}
       <IconButton icon={Scan} size={18} label="Frame character (F)" onClick={() => viewport.current?.frame('Perspective')} />
       <IconButton icon={large ? Minimize : Maximize} size={16} label={large ? 'Exit full view' : 'Maximize viewport'} onClick={() => setLarge(!large)} />

@@ -23,7 +23,7 @@ export function removeBone(project: Project, id: number): Project {
   bones.forEach((b, i) => { if (b.parent === id) bones = reparent(bones, i, parent) })
   bones.splice(id, 1)
   bones = bones.map(b => ({ ...b, parent: remap(b.parent) }))
-  if (!bones.length) return { ...project, bones, skins: [], clips: [] }
+  if (!bones.length) return { ...project, bones, skins: [], clips: [], prop: undefined }
   const skins = project.skins.map(source => {
     const skin = copySkin(source)
     const replacement = Math.max(0, remap(parent))
@@ -40,7 +40,8 @@ export function removeBone(project: Project, id: number): Project {
   const clips = project.clips.map(c => ({ ...c, tracks: Object.fromEntries(
     Object.entries(c.tracks).filter(([i]) => Number(i) !== id).map(([i, t]) => [remap(Number(i)), t]),
   ) }))
-  return { ...project, bones, skins, clips }
+  const prop = project.prop && project.prop.bone !== id ? { ...project.prop, bone: remap(project.prop.bone) } : undefined
+  return { ...project, bones, skins, clips, prop }
 }
 export function editRest(bones: Joint[], id: number, local: Transform, counterpart: number, keepChildren: boolean) {
   const out = bones.map((b, i) => i === id ? { ...b, ...local } : b)

@@ -1,6 +1,8 @@
 import { Matrix4, Quaternion, Vector3 } from 'three'
-import { MAX_SAMPLES, applyDelta, limit, matrix, origin, quat, rotation, uniqueName, vec, worldMatrices } from './rig'
-import type { Joint, Key, Motion, Point, Transform } from './rig'
+import { MAX_SAMPLES, applyDelta, delta, limit, matrix, origin, quat, role, rotation, uniqueName, vec, worldMatrices } from './rig'
+import type { HeldProp, Joint, Key, Motion, Point, Transform } from './rig'
+import { holdPose } from './grip'
+import type { PoseEdits } from './pose'
 
 export function sample(keys: Key[] | undefined, frame: number): Transform {
   if (!keys?.length) return origin()
@@ -31,6 +33,15 @@ export function setKey(clip: Motion, id: number, frame: number, value?: Transfor
   else delete tracks[id]
   return { ...clip, tracks }
 }
+export function keyPose(clip: Motion, bones: Joint[], frame: number, edits: PoseEdits) {
+  for (const [id, local] of edits) {
+    // Without an initial key, a first edit later in the clip would extend
+    // backwards through frame zero (especially surprising on IK parents).
+    if (frame > 0 && !clip.tracks[id]) clip = setKey(clip, id, 0, origin())
+    clip = setKey(clip, id, frame, delta(bones[id], local))
+  }
+  return clip
+}
 export function shiftKey(clip: Motion, id: number, from: number, to: number) {
   const key = clip.tracks[id]?.find(k => k.frame === from)
   if (!key || from === to) return clip
@@ -40,27 +51,7 @@ export function emptyMotion(clips: Motion[]): Motion {
   return { name: uniqueName('New clip', clips.map(c => c.name)), frames: 72, tracks: {} }
 }
 
-// Common DCC conventions (including Mixamo and _l/_r humanoids). Unknown nodes
-// still map by normalized name; this is deliberately not a general anatomy solver.
-const aliases: Record<string, string> = {
-  pelvis: 'hips', spine01: 'spine', spine1: 'chest', spine2: 'chest', spine02: 'chest', spine03: 'chest',
-  clavicle: 'shoulder', arm: 'upperarm', lowerarm: 'forearm', upleg: 'thigh', leg: 'shin', calf: 'shin',
-  toebase: 'toe', ball: 'toe', neck01: 'neck',
-}
-export function role(name: string) {
-  let n = name.toLowerCase().replace(/^.*mixamorig\d*/, '').replace(/^def[-_]/, '')
-  let side = ''
-  const word = n.match(/left|right/)
-  if (word) {
-    side = word[0][0]; n = n.replace(word[0], '')
-  } else if (/^[lr][_.-]/.test(n)) {
-    side = n[0]; n = n.slice(2)
-  } else if (/(?:[_.-]|arm|leg|shoulder|clavicle|hand|thigh|shin|calf|foot|toe|ball)[lr]$/.test(n)) {
-    side = n.slice(-1); n = n.slice(0, -1)
-  }
-  n = n.replace(/[^a-z0-9]/g, '')
-  return (Object.hasOwn(aliases, n) ? aliases[n] : n) + (side ? '_' + side : '')
-}
+export { role } from './rig'
 
 // Transfer animation in the source's *rest basis*, rather than copying Euler
 // angles. Unmapped helpers keep their local rest transforms and inherit motion.
@@ -113,6 +104,37 @@ export function retarget(source: Joint[], target: Joint[], motion: Motion): Moti
   return { ...motion, tracks }
 }
 
+export function isHoldClip(name: string) {
+  return /^(Aim|Shoot|Reload)(?:_\d+)?$/i.test(name)
+}
+export function holdCurve(name: string, t: number) {
+  const action = name.toLowerCase().replace(/_\d+$/, '')
+  const pulses = [0, 1, .4, .15, .08, 0, 0], i = Math.min(5, Math.floor(6 * t))
+  return {
+    sway: action === 'aim' ? Math.sin(2 * Math.PI * t) : 0,
+    pulse: action === 'shoot' ? pulses[i] + (pulses[i+1] - pulses[i]) * (6*t - i) : 0,
+    fold: action === 'reload' ? Math.sin(Math.PI * t) : 0,
+  }
+}
+
+// Fit newly generated studio clips to the destination rig. An explicit refit
+// also samples all existing key times so the user's timing, authored offsets
+// and scales survive; the other tracks are shared unchanged.
+export function fitStudioHold(bones: Joint[], height: number, clip: Motion, prop?: HeldProp) {
+  if (!isHoldClip(clip.name)) return clip
+  const frames = new Set(Array.from({ length: 7 }, (_,i) => Math.round(i * clip.frames / 6)))
+  if (prop) for (const keys of Object.values(clip.tracks)) for (const key of keys) frames.add(key.frame)
+  if (frames.size * bones.length > MAX_SAMPLES) throw new Error('Too many samples. Fit individual poses with Key hold pose instead.')
+  const tracks: Motion['tracks'] = {}
+  for (const frame of [...frames].sort((a,b) => a - b)) {
+    const options = { ...holdCurve(clip.name, frame / clip.frames), prop }
+    const edits = holdPose(bones, poseAt(bones, clip, frame), height, options)
+    if (!edits.size) return clip
+    for (const [id, value] of edits) (tracks[id] ??= []).push({ ...delta(bones[id], value), frame })
+  }
+  return { ...clip, tracks: { ...clip.tracks, ...tracks } }
+}
+
 // Original pose curves for the demo and proportion-based A/T template. Each is
 // stored as ordinary editable keys rather than an opaque procedural controller.
 export function motionLibrary(bones: Joint[], height: number): Motion[] {
@@ -162,27 +184,25 @@ export function motionLibrary(bones: Joint[], height: number): Motion[] {
   }
   for (const name of ['Jump', 'Crouch', 'Aim', 'Shoot', 'Reload', 'Death']) {
     start(name, name === 'Shoot' ? 12 : name === 'Death' ? 42 : 36)
+    const action = isHoldClip(name)
     for (let i = 0; i <= 6; i++) {
       const t = i / 6, jump = name === 'Jump', fall = name === 'Death'
       const squat = name === 'Crouch' ? [0, .45, 1, 1, 1, .45, 0][i] : jump ? [0, .62, .2, .4, .2, .62, 0][i] : 0
       const air = jump ? [0, 0, .20, .27, .20, 0, 0][i] : 0
       const drop = fall ? Math.pow(Math.min(1, t * 1.35), 1.7) : 0
-      const action = !fall && !jump && !squat && name !== 'Crouch'
-      const pulse = name === 'Shoot' ? [0, 1, .4, .15, .08, 0, 0][i] : 0
-      const fold = name === 'Reload' ? Math.sin(t * Math.PI) : 0
-      const sway = name === 'Aim' ? Math.sin(2 * Math.PI * t) : 0
+      const { pulse, fold, sway } = holdCurve(name, t)
       key('Hips', t, [-drop * 88, 0, -drop * 5], air - squat * .142 - drop * .42 + .003 * sway, -.075 * squat - drop * .23)
-      key('Spine', t, [squat * 29 - pulse * 5 + fold * 13 + 1.5 * sway, action ? -11 + 2 * sway : 0, 0])
-      key('Head', t, [-squat * 22 + fold * 24 - drop * 9, action ? 11 : 0, 0])
+      key('Spine', t, [squat * 29 - pulse * 5 + fold * 13 + 1.5 * sway, action ? -5 + 2 * sway : 0, 0])
+      key('Head', t, [-squat * 22 + fold * 24 - drop * 9, action ? 5 : 0, 0])
       for (const [s, sign] of sides) {
         key(`Thigh_${s}`, t, [-58 * squat - drop * 7 + air * sign * 65, 0, sign * squat * 7])
         key(`Shin_${s}`, t, [96 * squat + drop * 9, 0, 0])
         key(`Foot_${s}`, t, [-38 * squat + air * 48 + drop * 20, 0, 0])
-        const reach = action ? -69 - pulse * 11 + fold * (sign === 1 ? 45 : 15) : -squat * 42 - air * 320
-        key(`UpperArm_${s}`, t, [reach, action ? -sign * 9 : 0, -sign * (armAngle(s) - 11 - drop * 31)])
-        key(`Forearm_${s}`, t, [action ? -21 - fold * 35 : -12 - squat * 19, 0, -sign * 7])
+        if (action) continue
+        key(`UpperArm_${s}`, t, [-squat * 42 - air * 320, 0, -sign * (armAngle(s) - 11 - drop * 31)])
+        key(`Forearm_${s}`, t, [-12 - squat * 19, 0, -sign * 7])
       }
     }
   }
-  return list
+  return list.map(c => fitStudioHold(bones, height, c))
 }

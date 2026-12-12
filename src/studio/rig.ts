@@ -10,18 +10,28 @@ export interface Key extends Transform { frame: number }
 export interface Motion { name: string; frames: number; tracks: Record<number, Key[]> }
 export interface Part { name: string; geometry: BufferGeometry; material: Material | Material[] }
 export interface Skin { joints: Uint16Array; weights: Float32Array; painted: Uint8Array }
+// A prop is a rigid object, separate from the skin. The socket is expressed
+// in bone space; the artist edits the grip relative to that socket.
+export interface HeldProp {
+  name: string
+  parts: Part[]
+  bone: number
+  socket: Transform
+  grip: Transform
+}
 export interface Project {
   name: string
   parts: Part[]
   bones: Joint[]
   skins: Skin[]
   clips: Motion[]
+  prop?: HeldProp
 }
 export type Mode = 'Rig' | 'Weights' | 'Animate'
 export type Tool = 'select' | 'translate' | 'rotate' | 'scale'
 export type BrushMode = 'Add' | 'Subtract' | 'Smooth'
 export interface Brush { mode: BrushMode; radius: number; strength: number; mirror: boolean }
-export interface Display { mesh: boolean; skeleton: boolean; grid: boolean; labels: boolean; wireframe: boolean }
+export interface Display { prop: boolean; mesh: boolean; skeleton: boolean; grid: boolean; labels: boolean; wireframe: boolean }
 export const FPS = 24
 export const MAX_BONES = 512
 export const MAX_SAMPLES = 350_000
@@ -86,6 +96,28 @@ export function reparent(bones: Joint[], id: number, parent: number) {
   const world = worldMatrices(bones)
   return bones.map((b, i) => i === id ? { ...b, parent, ...worldLocal(world[i], world[parent]) } : b)
 }
+// Common DCC conventions (including Mixamo and _l/_r humanoids). Unknown nodes
+// still map by normalized name; this is deliberately not a general anatomy solver.
+const aliases: Record<string, string> = {
+  pelvis: 'hips', spine01: 'spine', spine1: 'chest', spine2: 'chest', spine02: 'chest', spine03: 'chest',
+  clavicle: 'shoulder', arm: 'upperarm', lowerarm: 'forearm', upleg: 'thigh', leg: 'shin', calf: 'shin',
+  toebase: 'toe', ball: 'toe', neck01: 'neck', wrist: 'hand', ankle: 'foot', elbow: 'forearm', knee: 'shin',
+}
+export function role(name: string) {
+  let n = name.toLowerCase().replace(/^.*mixamorig\d*/, '').replace(/^def[-_]/, '')
+  let side = ''
+  const word = n.match(/left|right/)
+  if (word) {
+    side = word[0][0]; n = n.replace(word[0], '')
+  } else if (/^[lr][_.-]/.test(n)) {
+    side = n[0]; n = n.slice(2)
+  } else if (/(?:[_.-]|arm|leg|shoulder|clavicle|hand|wrist|elbow|thigh|shin|knee|calf|foot|ankle|toe|ball)[lr]$/.test(n)) {
+    side = n.slice(-1); n = n.slice(0, -1)
+  }
+  n = n.replace(/[^a-z0-9]/g, '')
+  return (Object.hasOwn(aliases, n) ? aliases[n] : n) + (side ? '_' + side : '')
+}
+
 export function mirrorIndex(bones: Joint[], id: number) {
   const name = bones[id]?.name
   if (!name) return -1
@@ -131,7 +163,7 @@ export function counts(parts: Part[]) {
 
 // First-pass biped landmarks in normalized, Y-up character space. The user can edit
 // proportions before binding, and can always move every individual joint afterwards.
-export interface Fit { spread: number; hips: number; shoulders: number; stance: number }
+export interface Fit { spread: number; hips: number; shoulders: number; stance: number; armDepth?: number }
 export const defaultFit: Fit = { spread: 45, hips: 49, shoulders: 76, stance: 9 }
 export type Landmarks = Map<number, Point>
 
@@ -141,18 +173,20 @@ export function initialFit(parts: Part[]): Fit {
   const box = bounds(parts), size = box.getSize(new Vector3())
   if (size.y < 1e-8) throw new Error('The mesh needs height. Check the source up axis on import.')
   const width = size.x / size.y, center = box.getCenter(new Vector3())
-  let x = 0, y = 0, count = 0
+  let x = 0, y = 0, z = 0, count = 0
   for (const part of parts) {
     const points = part.geometry.attributes.position
     for (let i = 0; i < points.count; i += Math.max(1, Math.floor(points.count / 20_000))) {
       const dx = Math.abs(points.getX(i) - center.x) / size.y
       const dy = (points.getY(i) - box.min.y) / size.y
-      if (dx > width * .42 && dy >= .28 && dy <= .86) { x += dx; y += dy; count++ }
+      if (dx > width * .42 && dy >= .28 && dy <= .86) {
+        x += dx; y += dy; z += (points.getZ(i) - center.z) / size.y; count++
+      }
     }
   }
   if (!count) return { ...defaultFit, spread: width > .97 ? 90 : 45 }
   if (width > .7 && y / count > .71) {
-    return { ...defaultFit, shoulders: limit(Math.round(100 * y / count), 72, 81), spread: 90 }
+    return { ...defaultFit, shoulders: limit(Math.round(100 * y / count), 72, 81), armDepth: limit(z / count, -.08, .08), spread: 90 }
   }
   const angle = Math.atan2(x / count - Math.min(.145, width * .28), .76 - y / count)
   return { ...defaultFit, spread: limit(Math.round(angle * 180 / Math.PI), 10, 80) }
@@ -178,13 +212,17 @@ export function humanoid(box: Box3, fit: Fit, pins?: Landmarks): Joint[] {
   const neck = joint('Neck', chest, 0, shoulder + .06)
   joint('Head', neck, 0, .91)
   for (const [side, sign] of [['L', 1], ['R', -1]] as const) {
-    const start = Math.min(.145, width * .28)
-    const armDX = Math.min(Math.max(.035, width * .465 - start), .35 * Math.sin(fit.spread * Math.PI / 180))
-    const armDY = .34 * Math.cos(fit.spread * Math.PI / 180)
-    const collar = joint('Shoulder_' + side, chest, sign * start * .43, shoulder)
-    const arm = joint('UpperArm_' + side, collar, sign * start, shoulder)
-    const forearm = joint('Forearm_' + side, arm, sign * (start + .5 * armDX), shoulder - .5 * armDY, -.01)
-    joint('Hand_' + side, forearm, sign * (start + armDX), shoulder - armDY)
+    // The hand pivot is the wrist, not the silhouette's outermost fingertip.
+    // Reserve a palm length even for a fully outstretched T-pose.
+    const angle = fit.spread * Math.PI / 180, depth = fit.armDepth ?? 0
+    const start = Math.min(.115, width * .28)
+    const wrist = width / 2 - .105 * Math.sin(angle)
+    const armDX = Math.min(Math.max(.035, wrist - start), .32 * Math.sin(angle))
+    const armDY = .32 * Math.cos(angle)
+    const collar = joint('Shoulder_' + side, chest, sign * start * .43, shoulder, depth * .5)
+    const arm = joint('UpperArm_' + side, collar, sign * start, shoulder, depth)
+    const forearm = joint('Forearm_' + side, arm, sign * (start + .5 * armDX), shoulder - .5 * armDY, depth - .01)
+    joint('Hand_' + side, forearm, sign * (start + armDX), shoulder - armDY, depth)
   }
   for (const [side, sign] of [['L', 1], ['R', -1]] as const) {
     const x = fit.stance / 100 * sign

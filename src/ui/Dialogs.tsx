@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Vector3 } from 'three'
-import { AlertTriangle, Box, Download, Film, LoaderCircle, Plus, Trash2, UploadCloud, WandSparkles, X } from 'lucide-react'
-import type { Studio } from '../useStudio'
+import { AlertTriangle, Box, Camera, Download, Film, LoaderCircle, PackagePlus, Plus, Trash2, UploadCloud, WandSparkles, X } from 'lucide-react'
+import type { ImportKind, Studio } from '../useStudio'
 import { bounds, counts, FPS, uniqueName } from '../studio/rig'
+import { demoCamera } from '../studio/camera'
+import { defaultHand } from '../studio/grip'
 import { emptyMotion } from '../studio/motion'
 import type { Format, Include } from '../studio/export'
 import { IconButton, Range, Select, Toggle } from './Controls'
@@ -31,23 +33,37 @@ function Actions({ s, text, action, danger = false, children }: { s: Studio; tex
     <button className={`button ${danger ? 'danger' : 'primary'}`} disabled={!!s.busy} onClick={action}>{text}</button>
   </div>
 }
-function ImportDialog({ s, motion = false }: { s: Studio; motion?: boolean }) {
+function ImportDialog({ s, kind }: { s: Studio; kind: ImportKind }) {
   const input = useRef<HTMLInputElement>(null)
   const [hover, setHover] = useState(false)
-  return <Modal s={s} title={motion ? 'Add motions' : 'Import character'}>
-    <p>{motion ? 'Import skeletal clips by matching bone names and rest orientations. Check the result before exporting.' : 'Choose a model and its supporting files together. All processing stays in this browser.'}</p>
-    <input hidden type="file" ref={input} aria-label="Model files" multiple accept=".glb,.gltf,.bin,.fbx,.obj,.mtl,.png,.jpg,.jpeg,.webp,.bmp" onChange={e => {
-      if (e.target.files?.length) s.read(Array.from(e.target.files), motion)
+  const [bone, setBone] = useState(s.project.prop?.bone ?? defaultHand(s.project.bones, s.selected))
+  const prop = kind === 'prop', motion = kind === 'motion'
+  return <Modal s={s} title={motion ? 'Add motions' : prop ? 'Import prop' : 'Import character'}>
+    {!motion && s.bone && <div className="segments import-types">
+      <button aria-pressed={!prop} onClick={() => s.open('import')}>Character</button>
+      <button aria-pressed={prop} onClick={() => s.open('prop')}>Held prop</button>
+    </div>}
+    <p>{motion ? 'Import skeletal clips by matching bone names and rest orientations. Check the result before exporting.'
+      : prop ? 'Attach a second model without replacing the character. It follows one bone as a rigid object. Its own rig and clips are ignored.'
+      : 'Choose a model and its supporting files together. All processing stays in this browser.'}</p>
+    {prop && <div className="inline-field">Attach to<Select label="Attachment bone" value={bone} onChange={v => setBone(+v)}>
+      {s.project.bones.map((b,i) => <option key={i} value={i}>{b.name}</option>)}
+    </Select></div>}
+    <input hidden type="file" ref={input} aria-label={prop ? 'Prop files' : 'Model files'} multiple accept=".glb,.gltf,.bin,.fbx,.obj,.mtl,.png,.jpg,.jpeg,.webp,.bmp" onChange={e => {
+      if (e.target.files?.length) s.read(Array.from(e.target.files), kind, bone)
       e.target.value = ''
     }}/>
     <button className={`drop-zone ${hover ? 'hover' : ''}`} onClick={() => input.current?.click()}
       onDragOver={e => { e.preventDefault();setHover(true) }} onDragLeave={() => setHover(false)} onDrop={e => {
-        e.preventDefault(); e.stopPropagation();setHover(false);s.read(Array.from(e.dataTransfer.files), motion)
+        e.preventDefault(); e.stopPropagation();setHover(false);s.read(Array.from(e.dataTransfer.files), kind, bone)
       }}>
       <UploadCloud size={30} /><strong>Drop files here or <b>browse</b></strong><span>GLB, glTF, FBX{motion ? '' : ', OBJ'} · 100 MiB total</span>
     </button>
     {motion ? <button className="button wide" onClick={s.loadLibrary}><Film size={16}/> Add 9 studio motions</button>
-      : <p className="muted">Include glTF buffers and textures, or OBJ materials and images. Rigged characters keep their bone hierarchy. Save the current character before replacing it.</p>}
+      : prop ? <>
+        <button className="button wide" onClick={() => s.attachProp('Field camera', demoCamera(), bone)}><Camera size={16}/> Try demo camera</button>
+        <p className="muted">Include materials, buffers and images with your model. Adjust the grip in Animate.{s.project.prop && ' This replaces the current prop.'}</p>
+      </> : <p className="muted">Include glTF buffers and textures, or OBJ materials and images. Rigged characters keep their bone hierarchy. Save the current character before replacing it.</p>}
   </Modal>
 }
 function Review({ s }: { s: Studio }) {
@@ -75,11 +91,16 @@ function Review({ s }: { s: Studio }) {
       if (height && !(+height >= .01 && +height <= 1000)) { s.notify('Use a height between 0.01 and 1,000 m.'); return }
       s.acceptImport(up, yaw, height ? +height : undefined)
     }} />
+    {s.bone && !project.prop && <button className="button wide use-prop" onClick={() => s.attachProp(project.name, project.parts,
+      s.project.prop?.bone ?? defaultHand(s.project.bones, s.selected))}>
+      <PackagePlus size={16}/> {s.project.prop ? 'Replace held prop instead' : 'Attach as held prop instead'}</button>}
   </Modal>
 }
 function ExportDialog({ s }: { s: Studio }) {
   const [format, choose] = useState<Format>('glb'), [include, set] = useState<Include>('all')
-  const { triangles } = counts(s.project.parts)
+  const [withProp, setWithProp] = useState(true)
+  const { prop, parts } = s.project
+  const { triangles } = counts(prop && withProp ? [...parts, ...prop.parts] : parts)
   return <Modal s={s} title="Export character">
     <div className="file-name"><Box size={19}/><strong>{s.project.name}.{format}</strong></div>
     <p>{triangles.toLocaleString('en-US')} triangles · {s.project.bones.length} bones · {s.project.clips.length} clips</p>
@@ -92,8 +113,10 @@ function ExportDialog({ s }: { s: Studio }) {
       <option value="all">All clips ({s.project.clips.length})</option><option value="current">Current clip · {s.clip?.name}</option>
       <option value="none">No animation · rest pose</option>
     </Select>
-    <p className="muted">Only the character is exported. Viewport helpers, brush history and empty animation tracks are excluded.</p>
-    <Actions s={s} text={<><Download size={16} />Download {format === 'gltf' ? 'glTF' : format.toUpperCase()}</>} action={() => s.save(format, include)} />
+    {prop && <label className="check-row"><input type="checkbox" checked={withProp} onChange={e => setWithProp(e.target.checked)} />
+      Include held prop · {prop.name}</label>}
+    <p className="muted">Viewport helpers, brush history and empty animation tracks are excluded.</p>
+    <Actions s={s} text={<><Download size={16} />Download {format === 'gltf' ? 'glTF' : format.toUpperCase()}</>} action={() => s.save(format, include, withProp)} />
   </Modal>
 }
 function NameDialog({ s }: { s: Studio }) {
@@ -137,11 +160,13 @@ function NameDialog({ s }: { s: Studio }) {
 export function Dialogs({ s }: { s: Studio }) {
   const [preserve, setPreserve] = useState(true)
   switch(s.dialog) {
-    case 'motion': return <ImportDialog s={s} motion />
-    case 'import': return <ImportDialog s={s} />
+    case 'motion': case 'import': case 'prop': return <ImportDialog s={s} kind={s.dialog} />
     case 'review': return <Review s={s} />
     case 'export': return <ExportDialog s={s} />
     case 'add': case 'newClip': case 'clip': case 'rename': return <NameDialog s={s} />
+    case 'hold': return <Modal s={s} title={`Fit hands throughout ${s.clip.name}?`}>
+      <p>Replace arm, wrist and supported finger rotations in this clip with a two-handed hold using the current grip. Other tracks and clips stay unchanged. You can undo this edit.</p>
+      <Actions s={s} text="Fit hands" action={() => s.keyHold(true)} /></Modal>
     case 'bind': return <Modal s={s} title="Recalculate weights">
       <p>Assign up to four nearby bones to each vertex using the current rest pose. Automatic weights replace the previous binding.</p>
       <label className="check-row"><input type="checkbox" checked={preserve} onChange={e => setPreserve(e.target.checked)} /> Preserve painted vertices</label>
@@ -159,7 +184,7 @@ export function Dialogs({ s }: { s: Studio }) {
           <Range label="Leg spread" min={3} max={19} value={s.fit.stance} change={stance => s.setFit({ ...s.fit, stance })} suffix="%" />
           <Toggle label="Mirror joint pins" value={s.pairPins} change={() => s.setPairPins(!s.pairPins)} />
           {s.pins.size > 0 && <button className="button wide reset-pins" onClick={s.clearPins}>Clear pins ({s.pins.size})</button>}
-          {s.project.bones.length > 0 && <p className="warning"><AlertTriangle size={15} />This replaces the current rig, weights and clips. Undo restores them.</p>}
+          {s.project.bones.length > 0 && <p className="warning"><AlertTriangle size={15} />This replaces the current rig, weights and clips.{s.project.prop && ' A prop without a matching bone will be removed.'} Undo restores them.</p>}
         </div>
         <div className="panel-bottom"><button className="button primary wide" onClick={() => s.bindRig(false)}><WandSparkles size={16} /> Generate rig</button></div>
       </section>
@@ -171,7 +196,7 @@ export function Dialogs({ s }: { s: Studio }) {
         ['Undo / Redo','Ctrl Z / Ctrl Shift Z'],['Preview / Step','Space / ← →'],['Insert key / Remove key','K / Delete'],
         ['Subtract / Sample weight','Shift / Alt + drag'],['Save all as GLB','Ctrl S'],
       ].map(([name,shortcut]) => <div key={name}>{name}<kbd>{shortcut}</kbd></div>)}</div>
-      <p className="muted">Edit rest joints in Rig mode. Animate mode keys transforms automatically. Drag diamonds to retime. Work is held in this tab until you export.</p>
+      <p className="muted">Rig edits rest joints. In Animate, drag a hand or foot to bend the limb, or rotate a joint. Edits key automatically. Scale is locked by default. Use Add prop for a held object. Export to save.</p>
     </Modal>
     case 'reset': return <Modal s={s} title="Restore the demo?">
       <p>Replace this project and undo history with the original Atlas-01 character. Export first to keep your work.</p>
@@ -179,7 +204,7 @@ export function Dialogs({ s }: { s: Studio }) {
     case 'discard': return <Modal s={s} title="Delete clip?">
       <p>Remove {s.clip.name} and all of its keys?</p><Actions s={s} text="Delete clip" danger action={s.deleteClip} /></Modal>
     case 'remove': return <Modal s={s} title={`Delete ${s.bone.name}?`}>
-      <p>Children will move to the parent. Weights will be reassigned and this bone’s keys removed. Check your poses after deleting.</p>
+      <p>Children will move to the parent. Weights will be reassigned and this bone’s keys removed. {s.project.prop?.bone === s.selected ? 'The attached prop will also be removed.' : 'Check your poses after deleting.'}</p>
       <Actions s={s} text="Delete bone" danger action={s.remove} /></Modal>
     default: return null
   }

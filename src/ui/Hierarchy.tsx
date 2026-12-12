@@ -29,12 +29,12 @@ export function Hierarchy({ s }: { s: Studio }) {
   }
   walk(-1,0)
   const arrow = (id: number) => <IconButton icon={fold.has(id) ? ChevronRight : ChevronDown} label={`${fold.has(id) ? 'Expand' : 'Collapse'} ${p.bones[id]?.name ?? (id === -1 ? 'armature' : 'model')}`} size={14} onClick={() => flip(id)} />
-  const eye = (what: 'mesh' | 'skeleton') => <IconButton icon={s.display[what] ? Eye : EyeOff} size={15} label={`${s.display[what] ? 'Hide' : 'Show'} ${what}`} onClick={() => s.toggleDisplay(what)} />
+  const eye = (what: 'mesh' | 'skeleton' | 'prop') => <IconButton icon={s.display[what] ? Eye : EyeOff} size={15} label={`${s.display[what] ? 'Hide' : 'Show'} ${what}`} onClick={() => s.toggleDisplay(what)} />
   const showMotions = s.mode === 'Animate' && clips
   const panel = useRef<HTMLElement>(null)
   useEffect(() => {
     panel.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
-  }, [s.selected, s.clipIndex, showMotions, s.drawer])
+  }, [s.selected, s.editingProp, s.clipIndex, showMotions, s.drawer])
   return <aside ref={panel} inert={!!s.fitBones} className={`left-panel panel ${s.drawer === 'left' ? 'open' : ''}`} aria-label="Scene panel">
     {s.mode === 'Animate' && <div className="panel-tabs"><button className={clips ? 'chosen' : ''} onClick={() => setClips(true)}>Clips</button>
       <button className={!clips ? 'chosen' : ''} onClick={() => setClips(false)}>Hierarchy</button></div>}
@@ -70,15 +70,18 @@ export function Hierarchy({ s }: { s: Studio }) {
           {!query && <>
             <div className="tree-row group-row mesh-row"><span className="arrow-space" /><Triangle size={14} />
               <button className="tree-name" onClick={() => s.toggleDisplay('mesh')}>Mesh</button>{eye('mesh')}</div>
+            {p.prop && <div className={`tree-row group-row prop-row ${s.editingProp ? 'selected' : ''}`}>
+              <span className="arrow-space" /><Box size={14} />
+              <button className="tree-name" title={`Edit prop on ${p.bones[p.prop.bone].name}`} aria-pressed={s.editingProp} onClick={s.selectProp}>{p.prop.name}</button>{eye('prop')}</div>}
             <div className="tree-row group-row rig-row">{arrow(-1)}<Waypoints size={16} />
               <button className="tree-name" onClick={() => flip(-1)}>Armature</button><span className="count">{p.bones.length}</span>{eye('skeleton')}</div>
           </>}
-          {(!fold.has(-1) || query) && rows.map(({id,depth}) => <div key={id} className={`tree-row bone-row ${id === s.selected ? 'selected' : ''}`}>
+          {(!fold.has(-1) || query) && rows.map(({id,depth}) => <div key={id} className={`tree-row bone-row ${id === s.selected && !s.editingProp ? 'selected' : ''}`}>
             <span className="tree-guides" style={{ width: query ? 0 : Math.min(6,depth + 1) * 11 }} />
             {children.has(id) && !query ? arrow(id) : <span className="arrow-space" />}
-            <button title={p.bones[id].name} className="tree-name" aria-pressed={s.selected === id} onClick={() => s.select(id)}>
+            <button title={p.bones[id].name} className="tree-name" aria-pressed={!s.editingProp && s.selected === id} onClick={() => s.select(id)}>
               <Bone size={14} /><span>{p.bones[id].name}</span></button>
-            {s.selected === id && <i className="selected-dot" />}
+            {!s.editingProp && s.selected === id && <i className="selected-dot" />}
           </div>)}
         </>}
         {query && !rows.length && <div className="empty">No matching bones.</div>}

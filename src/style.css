@@ -125,6 +125,7 @@ footer button:hover { color: white; }
 .tree-name svg { color: #949dac; }
 .group-row { padding-left: 22px; color: #d3d6e0; }
 .mesh-row > svg { color: #72cec1; }
+.prop-row > svg { color: var(--orange); }
 .rig-row > svg { color: #bf9af4; }
 .count { color: #abaebe; font: 10.5px var(--mono); background: #2c3038; border-radius: 5px; padding: 1px 6px; margin-right: 2px; }
 .bone-row { padding-left: 24px; }
@@ -174,6 +175,14 @@ footer button:hover { color: white; }
 .drawer-only, .drawer-tools, .drawer-shade { display: none; }
 
 /* Inspector */
+.edit-tabs { flex: none; }
+.edit-tabs button { height: 36px; color: var(--label); }
+.edit-tabs button:hover { color: var(--orange); background: var(--raised); }
+.attachment { padding: 10px 17px; border-bottom: 1px solid var(--line); }
+.grip-actions { display: grid; gap: 10px; padding: 12px 17px; border-bottom: 1px solid var(--line); }
+.grip-buttons { display: flex; gap: 6px; }
+.grip-buttons .button { flex: auto; padding: 0 7px; font-size: 12px; }
+.inspector p { overflow-wrap: anywhere; }
 .joint-title { display: flex; align-items: center; gap: 8px; padding: 10px 15px 10px 18px; border-bottom: 1px solid var(--line); }
 .joint-icon { width: 31px; height: 31px; background: var(--low); color: var(--orange); display: grid; place-items: center; border-radius: 7px; flex-shrink: 0; }
 .bone-name { display: block; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; font-size: 14px; font-weight: 590; letter-spacing: -.25px; }
@@ -295,7 +304,10 @@ h3 { font-size: 14px; }
 .check-row input { accent-color: var(--accent); }
 .file-name { font-weight: 550; display: flex; align-items: center; gap: 9px; font-size: 14px; margin-bottom: 5px; overflow-wrap: anywhere; }
 .file-name svg { color: var(--orange); }
-.formats button { height: 32px; font-size: 12.5px; }
+.import-types { margin-bottom: 14px; }
+.use-prop { margin-top: 12px; }
+.check-row { overflow-wrap: anywhere; }
+.import-types button, .formats button { height: 32px; font-size: 12.5px; }
 .modal .form-label { display: block; margin: 15px 0 6px; font-size: 12px; font-weight: 520; color: #bec4d1; }
 .modal .form-label input { margin-top: 6px; height: 36px; }
 .modal .select select { height: 35px; }
@@ -365,7 +377,7 @@ h3 { font-size: 14px; }
   .modes button { padding: 0 11px; }
   .file-actions { gap: 7px; }
   .button { padding-inline: 11px; }
-  .section { padding-inline: 12px; }
+  .section, .attachment, .grip-actions { padding-inline: 12px; }
   .xyz { gap: 4px; }
   .axis { gap: 3px; padding: 0 4px; }
   .number { font-size: 11px; }

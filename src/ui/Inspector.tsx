@@ -1,8 +1,10 @@
 import { useState } from 'react'
-import { Bone, Check, DiamondPlus, Link2, Link2Off, Pencil, RotateCcw, SlidersHorizontal, Trash2, WandSparkles, X } from 'lucide-react'
+import { Bone, Box, Check, DiamondPlus, Eye, EyeOff, FileUp, Link2, Link2Off, PackagePlus, Pencil, RotateCcw, SlidersHorizontal, Trash2, WandSparkles, X } from 'lucide-react'
 import type { Studio } from '../useStudio'
-import { canParent, degrees, mirrorIndex, rotation } from '../studio/rig'
+import { canParent, degrees, mirrorIndex, origin, rotation, unpack, worldMatrices } from '../studio/rig'
 import type { Point } from '../studio/rig'
+import { isHoldClip } from '../studio/motion'
+import { limb } from '../studio/pose'
 import { influence } from '../studio/skin'
 import { Field, IconButton, Range, Section, Select, Toggle } from './Controls'
 
@@ -24,31 +26,69 @@ function Name({ s }: { s: Studio }) {
 }
 function Transforms({ s }: { s: Studio }) {
   const [linked, set] = useState(true)
-  const local = s.pose[s.selected]
-  const editing = !s.playing && (s.mode !== 'Animate' || !!s.clip)
-  return <Section title={s.mode === 'Rig' ? 'Transform' : 'Pose transform'} action={
-    <IconButton icon={RotateCcw} size={14} disabled={!editing} label={s.mode === 'Rig' ? 'Reset rotation and scale' : 'Key rest pose'}
-      onClick={() => s.transform(s.mode === 'Rig' ? { ...local, rotation: [0,0,0,1], scale: [1,1,1] } : s.bone)} />
+  const prop = s.editingProp, animate = s.mode === 'Animate' && !prop
+  const local = prop ? s.project.prop!.grip : s.pose[s.selected]
+  const editing = !s.playing && (!animate || !!s.clip)
+  const target = s.locked && s.bone.parent >= 0 ? unpack(worldMatrices(s.project.bones, s.pose)[s.selected]).position : null
+  const chain = target && limb(s.project.bones, s.selected)
+  return <Section title={prop ? 'Grip transform' : animate ? 'Pose transform' : 'Transform'} action={
+    <IconButton icon={RotateCcw} size={14} disabled={!editing} label={prop ? 'Reset grip' : animate ? 'Key rest pose' : 'Reset rotation and scale'}
+      onClick={() => animate ? s.resetPose() : s.transform(prop ? origin() : { ...origin(), position: local.position })} />
   }>
+    {animate && <Toggle label="Lock bone lengths" value={s.locked} change={s.toggleLock} />}
     {(['position', 'rotation', 'scale'] as const).map(type => {
-      const value = type === 'rotation' ? degrees(local.rotation) : local[type]
-      const name = type[0].toUpperCase() + type.slice(1)
+      if (s.locked && type === 'scale') return null
+      const moving = type === 'position' && target
+      const value = moving || (type === 'rotation' ? degrees(local.rotation) : local[type])
+      const name = moving ? 'Target' : type === 'position' && prop ? 'Offset' : type[0].toUpperCase() + type.slice(1)
       const commit = (i: number, n: number) => {
         const next: Point = [...value]
         next[i] = n
-        if (type === 'scale' && linked) for (let j=0; j<3; j++) next[j] = n * value[j] / value[i]
+        if (moving) { s.commitPose(s.targetPose(s.selected, next)); return }
+        if (type === 'scale' && linked) for (let j = 0; j < 3; j++) next[j] = n * value[j] / value[i]
         s.transform({ ...local, [type]: type === 'rotation' ? rotation(next) : next })
       }
       return <div key={type} className="transform-row"><div className="label-row">{name}
         {type === 'scale' ? <IconButton size={14} icon={linked ? Link2 : Link2Off} label={linked ? 'Unlink scale axes' : 'Link scale axes'} onClick={() => set(!linked)} />
-          : <small>{type === 'position' ? 'm' : '°'}</small>}
+          : <small>{moving ? 'world · m' : type === 'position' ? 'm' : '°'}</small>}
         </div><div className="xyz">{['X','Y','Z'].map((axis,i) => <label key={axis} className={`axis ${axis}`}>
-          <span>{axis}</span><Field disabled={!editing} label={`${name} ${axis}`} value={value[i]} onCommit={n => commit(i, n)}
+          <span>{axis}</span><Field disabled={!editing} label={`${prop ? 'Grip ' + name.toLowerCase() : name} ${axis}`} value={value[i]} onCommit={n => commit(i, n)}
             step={type === 'rotation' ? 1 : .01} decimals={type === 'position' ? 3 : type === 'rotation' ? 1 : 2} min={type === 'scale' ? .01 : -1e6} />
         </label>)}</div></div>
     })}
-    {s.mode === 'Animate' && <button className="button wide accent-outline" disabled={!editing} onClick={() => s.key()}><DiamondPlus size={15}/> Add keyframe</button>}
+    {animate && <>
+      <p className="muted">{!s.locked ? 'Free transforms can stretch the mesh.' : chain ? 'Drag to bend the limb. Reach is limited and all three joints are keyed together.'
+        : target ? `Move rotates ${s.project.bones[s.bone.parent].name}. Rotate turns the selected joint.`
+        : 'Move the root freely. Drag a hand or foot to bend the limb without stretching.'}</p>
+      <button className="button wide accent-outline" disabled={!editing} onClick={() => s.key()}><DiamondPlus size={15}/> Add keyframe</button>
+    </>}
   </Section>
+}
+function PropInspector({ s }: { s: Studio }) {
+  const prop = s.project.prop!
+  const aim = s.project.clips.findIndex(c => c.name === 'Aim')
+  return <>
+    <div className="joint-title">
+      <div className="joint-icon"><Box size={17} /></div>
+      <strong className="bone-name" title={prop.name}>{prop.name}</strong><span className="grow" />
+      <IconButton label={s.display.prop ? 'Hide prop' : 'Show prop'} icon={s.display.prop ? Eye : EyeOff} onClick={() => s.toggleDisplay('prop')} />
+      <IconButton label="Replace prop" icon={FileUp} onClick={() => s.open('prop')} />
+      <IconButton className="destructive" label="Remove prop" icon={Trash2} size={15} onClick={s.removeProp} />
+    </div>
+    <div className="inline-field attachment">Attach to<Select label="Attach prop to" value={prop.bone} onChange={v => s.changeHand(+v)}>
+      {s.project.bones.map((b,i) => <option key={i} value={i}>{b.name}</option>)}
+    </Select></div>
+    <Transforms s={s} />
+    <div className="grip-actions">
+      <p className="muted">Move, rotate or scale the prop here or in the viewport. The grip applies to every clip.</p>
+      <div className="grip-buttons">
+        {s.clip && isHoldClip(s.clip.name) ? <button className="button" title="Fit both hands to this grip throughout the current clip" onClick={() => s.open('hold')}>Fit clip</button>
+          : aim >= 0 && <button className="button" onClick={() => s.selectClip(aim)}>View Aim</button>}
+        <button className="button accent-outline" title="Key both arms in a two-handed pose at this frame" disabled={!s.clip || s.playing} onClick={() => s.keyHold()}>
+          <DiamondPlus size={15}/>Key hold pose</button>
+      </div>
+    </div>
+  </>
 }
 function Weights({ s }: { s: Studio }) {
   const { picked, brush } = s
@@ -84,8 +124,14 @@ export function Inspector({ s }: { s: Studio }) {
     <div className="panel-head"><SlidersHorizontal size={16}/> Inspector<span className="grow" />
       <IconButton className="drawer-only" icon={X} label="Close inspector" onClick={() => s.setDrawer(null)} />
     </div>
-    <div className="scroll inspector">
-      {s.bone ? <>
+    {s.mode === 'Animate' && <div className="panel-tabs edit-tabs">
+      <button className={!s.editingProp ? 'chosen' : ''} onClick={() => s.select(s.selected)}><Bone size={14}/>Pose</button>
+      <button className={s.editingProp ? 'chosen' : ''} onClick={s.selectProp}>
+        {s.project.prop ? <><Box size={14}/>Held prop</> : <><PackagePlus size={15}/>Add prop</>}
+      </button>
+    </div>}
+    <div className="scroll inspector" key={s.editingProp ? 'grip' : 'joint'}>
+      {s.editingProp ? <PropInspector s={s} /> : s.bone ? <>
         <Name key={s.selected} s={s}/>
         {s.mode === 'Weights' ? <Weights s={s} /> : <Transforms s={s}/>}
         {s.mode !== 'Weights' && <Section title="Bone settings">
@@ -96,7 +142,6 @@ export function Inspector({ s }: { s: Studio }) {
           <Toggle label="Mirror editing" value={s.mirror} change={() => s.setMirror(!s.mirror)} />
           {s.mirror && <p className="muted">{pair >= 0 ? `Paired with ${s.project.bones[pair].name}` : 'No opposite bone. Use _L and _R suffixes.'}</p>}
           {s.mode === 'Rig' && <Toggle label="Keep children fixed" value={s.keepChildren} change={() => s.setKeepChildren(!s.keepChildren)} />}
-          {s.mode === 'Animate' && <p className="muted">Transform edits insert keys at the current frame. The rest pose is unchanged.</p>}
         </Section>}
       </> : <div className="no-bone"><Bone size={26}/><strong>No skeleton</strong><p className="muted">Auto-rig a humanoid or create the first bone of a custom skeleton.</p>
         <button className="button" onClick={() => s.open('add')}>Add root bone</button></div>}
