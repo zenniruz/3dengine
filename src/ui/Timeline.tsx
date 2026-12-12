@@ -27,9 +27,9 @@ export function Timeline({ s }: { s: Studio }) {
   const step = [1,2,3,4,6,8,10,12,16,24,30,48,60,96,120,240,480,960].find(x => x / length * space > 63) ?? length
   const marks = Array.from({ length: Math.floor(length / step) + 1 }, (_,i) => i * step)
   const ids: Channel[] = s.project.bones.map((_,i) => i).filter(i => clip?.tracks[i] || i === s.selected)
-  if (clip && s.selected >= 0 && !clip.tracks[s.selected]) { ids.splice(ids.indexOf(s.selected), 1); ids.unshift(s.selected) }
-  if (s.project.prop) ids.unshift('prop')
+  if (clip && s.selected >= 0) { const selectedIndex = ids.indexOf(s.selected); if (selectedIndex > 0) ids.splice(selectedIndex, 1); if (selectedIndex >= 0) ids.unshift(s.selected) }
   const active = s.editingProp ? 'prop' : s.selected
+  if (s.project.prop) s.editingProp ? ids.unshift('prop') : ids.push('prop')
   const keysFor = (id: Channel) => id === 'prop' ? clip?.propKeys : clip?.tracks[id]
   function duplicateSelectedKey() {
     if (!selectedKey || !clip) return
@@ -142,7 +142,7 @@ export function Timeline({ s }: { s: Studio }) {
             <div className="key-area" data-id={id} onPointerDown={begin} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
               <div className="keys" data-id={id}>
                 {dense(id) && keys ? <BakedRow keys={keys} space={space} length={length} /> :
-                  keys?.map(k => <button key={k.frame} data-id={id} data-from={k.frame} className={`key ${k.frame === frame ? 'here' : ''}`}
+                  keys?.map(k => <button key={k.frame} data-id={id} data-from={k.frame} className={`key ${k.frame === frame ? 'here' : ''} ${id === active ? 'key-active-track' : ''}`}
                   onClick={e => { if (e.detail === 0) { s.selectChannel(id); s.scrub(k.frame) } }}
                   title={`${name} · Frame ${k.frame}`} style={{left: at(k.frame)}} />)}
               </div>

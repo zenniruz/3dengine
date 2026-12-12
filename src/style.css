@@ -247,6 +247,11 @@ footer button:hover { color: white; }
 .projection-uploads .button svg { width: 14px; height: 14px; }
 .texture-image-status { display: flex; align-items: center; gap: 9px; color: var(--sub); font-size: 11px; line-height: 1.35; }
 .texture-image-status img { width: 54px; height: 54px; object-fit: contain; background: #17191e; border: 1px solid var(--line); border-radius: 5px; }
+.texture-crop-hint { color: var(--sub); font-size: 11px; line-height: 1.4; }
+.texture-crop-box { position: relative; width: 100%; line-height: 0; border-radius: 6px; overflow: hidden; cursor: crosshair; touch-action: none; user-select: none; }
+.texture-crop-box > img { display: block; width: 100%; height: auto; object-fit: contain; background: #121318; }
+.texture-crop-box > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.texture-crop-box rect { fill: #ff983322; stroke: #ff9833; stroke-width: 5; vector-effect: non-scaling-stroke; }
 @media (max-width: 1180px) { .projection-uploads { grid-template-columns: 1fr; } }
 .section-body .label-row, .inline-field, .toggle-row, .range > span, .check-row { display: flex; align-items: center; justify-content: space-between; color: var(--label); font-size: 12px; line-height: 1.4; gap: 8px; }
 .section-body .label-row { margin-bottom: 5px; height: 17px; color: #b5bbc8; }
@@ -335,6 +340,7 @@ footer button:hover { color: white; }
 .key { position: absolute; top: 50%; height: 14px; width: 14px; transform: translate(-50%,-50%); cursor: grab; align-items: center; }
 .key::before { content: ''; width: 7.3px; height: 7.3px; background: #949bad; border-radius: 1px; transform: rotate(45deg); box-shadow: 0 0 0 1px #15161988; }
 .track.selected .key::before, .key.here::before { background: var(--accent); }
+.track.selected .key-active-track::before { background: #ffd19a; box-shadow: 0 0 0 2px #f17d42, 0 0 8px #ff914dcc; transform: rotate(45deg) scale(1.18); }
 .key:hover::before { background: white; box-shadow: 0 0 0 2px var(--accent); }
 .timeline-empty { display: flex; align-items: center; justify-content: center; flex: 1; color: var(--sub); gap: 10px; }
 .timeline-empty button { color: var(--orange); }

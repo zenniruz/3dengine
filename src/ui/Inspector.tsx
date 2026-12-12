@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import type { PointerEvent } from 'react'
 import { Bone, Box, Check, Crosshair, DiamondPlus, Eye, EyeOff, FileUp, ImagePlus, Hand, Link2, Link2Off, Minus, PackagePlus, Pencil, Plus, RotateCcw, SlidersHorizontal, Trash2, WandSparkles, X } from 'lucide-react'
 import type { Studio } from '../useStudio'
 import { canParent, degrees, mirrorIndex, origin, role, rotation, unpack, worldMatrices } from '../studio/rig'
@@ -199,13 +200,16 @@ function Weights({ s }: { s: Studio }) {
   </>
 }
 function ImageProjection({ s }: { s: Studio }) {
-  type View = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom'
+  type View = 'front' | 'back'
   const [sources, setSources] = useState<Partial<Record<View, string>>>({})
   const [target, setTarget] = useState('')
   const [scale, setScale] = useState(1)
   const [x, setX] = useState(0)
   const [y, setY] = useState(0)
-  const views: [View, string][] = [['front','Front (T-pose)'], ['back','Back'], ['left','Left side'], ['right','Right side'], ['top','Top'], ['bottom','Bottom']]
+  const [crop, setCrop] = useState<[number, number, number, number]>([0, 1, 0, 1])
+  const cropStart = useRef<[number, number] | null>(null)
+  const cropBox = useRef<HTMLDivElement>(null)
+  const views: [View, string][] = [['front','Front image'], ['back','Back image (optional)']]
   function upload(view: View, file?: File) {
     if (!file) return
     const reader = new FileReader()
@@ -213,21 +217,54 @@ function ImageProjection({ s }: { s: Studio }) {
       const data = String(reader.result ?? '')
       const next = { ...sources, [view]: data }
       setSources(next)
-      if (target) void s.projectImage(target, next, scale, x, y)
+      if (view === 'front') setCrop([0, 1, 0, 1])
+      if (target) void applyTo(target, next)
     }
     reader.readAsDataURL(file)
   }
   const hasImage = Object.values(sources).some(Boolean)
+  async function applyTo(destination = target, sourceSet = sources) {
+    const images = { ...sourceSet }
+    if (images.front && crop[1] - crop[0] > .04 && crop[3] - crop[2] > .04 && (crop[0] > 0 || crop[1] < 1 || crop[2] > 0 || crop[3] < 1)) {
+      const image = new Image(); image.src = images.front; await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(image.width * (crop[1] - crop[0])))
+      canvas.height = Math.max(1, Math.round(image.height * (crop[3] - crop[2])))
+      canvas.getContext('2d')!.drawImage(image, crop[0] * image.width, crop[2] * image.height,
+        crop[1] * image.width - crop[0] * image.width, crop[3] * image.height - crop[2] * image.height, 0, 0, canvas.width, canvas.height)
+      images.front = canvas.toDataURL('image/png')
+    }
+    if (destination) await s.projectImage(destination, images, scale, x, y)
+  }
+  function cropPoint(event: PointerEvent<HTMLDivElement>) {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    return [Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
+      Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height))] as [number, number]
+  }
   return <Section title="Image texturing">
-    <p className="muted">Upload one image, choose the target mesh to apply it automatically, then adjust scale or offsets and re-apply. Back and side images are optional.</p>
+    <p className="muted">Upload one front image and choose the target mesh to apply it. A back image is optional. Adjust scale or offsets and re-apply.</p>
     <div className="projection-uploads">{views.map(([view, label]) => <label key={view} className="button" style={{ cursor: 'pointer' }}>
       <FileUp size={14}/>{label}{sources[view] ? ' ✓' : ''}
       <input aria-label={`Upload ${label} image`} type="file" accept="image/*" hidden onChange={event => upload(view, event.currentTarget.files?.[0])}/>
     </label>)}</div>
     {hasImage && <>
+      {sources.front && <>
+        <div className="texture-crop-hint">Drag a box around the character in the front photo (head to feet) to crop away the background.</div>
+        <div ref={cropBox} className="texture-crop-box" onPointerDown={event => {
+          const point = cropPoint(event); cropStart.current = point
+          event.currentTarget.setPointerCapture(event.pointerId); setCrop([point[0], point[0], point[1], point[1]])
+        }} onPointerMove={event => {
+          if (!cropStart.current) return
+          const point = cropPoint(event), start = cropStart.current
+          setCrop([Math.min(start[0], point[0]), Math.max(start[0], point[0]), Math.min(start[1], point[1]), Math.max(start[1], point[1])])
+        }} onPointerUp={() => { cropStart.current = null }} onPointerCancel={() => { cropStart.current = null }}>
+          <img src={sources.front} alt="Front image crop preview" draggable={false}/>
+          <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><rect x={crop[0]*1000} y={crop[2]*1000} width={(crop[1]-crop[0])*1000} height={(crop[3]-crop[2])*1000}/></svg>
+        </div>
+        <button className="button" onClick={() => setCrop([0,1,0,1])}>Reset crop</button>
+      </>}
       <div className="texture-image-status">
-        <img src={sources.front ?? Object.values(sources)[0]} alt="Uploaded texture preview" />
-        <span>{Object.keys(sources).filter(key => sources[key as View]).length} view{Object.keys(sources).filter(key => sources[key as View]).length === 1 ? '' : 's'} loaded · single-image projection supported</span>
+        <span>{Object.keys(sources).filter(key => sources[key as View]).length} image{Object.keys(sources).filter(key => sources[key as View]).length === 1 ? '' : 's'} loaded · one front image is enough</span>
       </div>
       <div className="inline-field">Target mesh<Select label="Target mesh" value={target} onChange={value => {
         const chosen = String(value); setTarget(chosen)
@@ -242,7 +279,7 @@ function ImageProjection({ s }: { s: Studio }) {
       <div className="inline-field">Vertical offset <Field label="Vertical projection offset" value={y} min={-1} max={1} step={.02} decimals={2} onCommit={setY}/></div>
       <button className="button wide accent-outline" disabled={!target || (!s.project.parts.length && !s.project.prop?.parts.length)}
         onClick={() => void s.projectImage(target, sources, scale, x, y)}><ImagePlus size={15}/> Apply texture projection</button>
-      <p className="muted">A single image is projected independently onto front-, back-, side-, top- and bottom-facing surfaces at its source resolution. More views replace those directions for better matching detail. A single photo cannot invent unseen rear details; it repeats its visible content there. Aligned T-pose images fit best. Textures export with GLB/glTF.</p>
+      <p className="muted">The front image maps onto the model from the front; side and top surfaces are filled from the front/back projection. An optional back image improves rear coverage. A single photo cannot invent details absent from it. T-pose images fit best; the baked texture exports with GLB/glTF.</p>
     </>}
   </Section>
 }
