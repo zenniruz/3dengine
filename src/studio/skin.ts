@@ -1,6 +1,20 @@
 import { Vector3 } from 'three'
+import type { BufferAttribute } from 'three'
 import { emptySkin, limit, role, worldMatrices } from './rig'
 import type { Joint, Part, Skin } from './rig'
+
+/** Expand the per-vertex skin payload when an indexed mesh is split at UV seams. */
+export function expandSkinForIndex(skin: Skin, index: BufferAttribute): Skin {
+  const joints = new Uint16Array(index.count * 4), weights = new Float32Array(index.count * 4)
+  const painted = new Uint8Array(index.count)
+  for (let vertex = 0; vertex < index.count; vertex++) {
+    const source = index.getX(vertex)
+    joints.set(skin.joints.subarray(source * 4, source * 4 + 4), vertex * 4)
+    weights.set(skin.weights.subarray(source * 4, source * 4 + 4), vertex * 4)
+    painted[vertex] = skin.painted[source]
+  }
+  return { joints, weights, painted }
+}
 
 /** Keep the central torso anchored to spine/chest weights when auto-binding or
  * importing soft weights. Nearby shoulder weights otherwise pull the sternum

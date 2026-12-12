@@ -16,7 +16,7 @@ import type { PoseEdits } from './studio/pose'
 import { characterHeight, gripBounds, holdPose, placeProp, remount } from './studio/grip'
 import { autoWeights, analyze } from './studio/worker'
 import type { Topology } from './studio/skin'
-import { copySkin, fallbackBone, protectTorsoWeights, setInfluence } from './studio/skin'
+import { copySkin, expandSkinForIndex, fallbackBone, protectTorsoWeights, setInfluence } from './studio/skin'
 import { disposeParts } from './studio/scene'
 import type { Input } from './studio/import'
 import type { Format, Include } from './studio/export'
@@ -234,7 +234,8 @@ export function useStudio() {
       }
       texture.colorSpace = SRGBColorSpace
       texture.flipY = true
-      const geometry = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone()
+      const originalIndex = part.geometry.index
+      const geometry = originalIndex ? part.geometry.toNonIndexed() : part.geometry.clone()
       const position = geometry.getAttribute('position')
       if (!position) return
       geometry.computeBoundingBox()
@@ -284,7 +285,16 @@ export function useStudio() {
       })
       const nextParts = [...sourceParts]
       nextParts[partIndex] = { ...part, geometry, material: Array.isArray(part.material) ? materials : materials[0] }
-      update(isProp && project.prop ? { ...project, prop: { ...project.prop, parts: nextParts } } : { ...project, parts: nextParts })
+      if (isProp && project.prop) update({ ...project, prop: { ...project.prop, parts: nextParts } })
+      else {
+        let skins = project.skins
+        const skin = project.skins[partIndex]
+        if (originalIndex && skin) {
+          skins = [...project.skins]
+          skins[partIndex] = expandSkinForIndex(skin, originalIndex)
+        }
+        update({ ...project, parts: nextParts, skins })
+      }
       notify(`Texture applied to ${part.name}.`)
     } catch (error) {
       notify(`Could not load projection image: ${error instanceof Error ? error.message : 'invalid image'}`)

@@ -1,10 +1,23 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { Box3, BufferGeometry, Float32BufferAttribute, Vector3 } from 'three'
+import { Box3, BufferAttribute, BufferGeometry, Float32BufferAttribute, Vector3 } from 'three'
 import { defaultFit, emptySkin, humanoid, origin } from '../src/studio/rig'
 import type { Joint, Skin } from '../src/studio/rig'
-import { bind, copySkin, fallbackBone, influence, protectTorsoWeights, segments, setInfluence, topology } from '../src/studio/skin'
+import { bind, copySkin, expandSkinForIndex, fallbackBone, influence, protectTorsoWeights, segments, setInfluence, topology } from '../src/studio/skin'
 import { dab } from '../src/view/paint'
+
+test('UV seam expansion duplicates every skin and paint attribute from the indexed source vertex', () => {
+  const skin = emptySkin(4)
+  skin.joints.set([1,0,0,0, 2,0,0,0, 3,0,0,0, 4,0,0,0])
+  skin.weights.set([1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0])
+  skin.painted.set([0,1,0,1])
+  const index = new BufferAttribute(new Uint16Array([2,0,1,2,3,0]), 1)
+  const expanded = expandSkinForIndex(skin, index)
+  assert.equal(expanded.joints.length, 24)
+  assert.deepEqual([...expanded.joints].filter((_, i) => i % 4 === 0), [3,1,2,3,4,1])
+  assert.deepEqual([...expanded.painted], [0,0,1,0,1,0])
+  assert.deepEqual([...expanded.weights], Array.from({ length: 6 }, () => [1,0,0,0]).flat())
+})
 
 function valid(skin: Skin, count: number) {
   for (let i = 0; i < skin.weights.length; i += 4) {
