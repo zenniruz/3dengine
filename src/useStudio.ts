@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BufferAttribute, CanvasTexture, Color, Texture, Vector3, SRGBColorSpace } from 'three'
+import { BufferAttribute, CanvasTexture, Color, Texture, TextureLoader, Vector3, SRGBColorSpace } from 'three'
 import { matrix, unpack, worldMatrices } from './studio/rig'
 import { atlas } from './studio/atlas'
 import { editRest, extendBone, insertBone, removeBone, replaceProp, resizedBone } from './studio/edit'
@@ -224,7 +224,7 @@ export function useStudio() {
       }))
       const isSingleView = uploaded.length === 1
       let texture: Texture
-      if (isSingleView) texture = new CanvasTexture(images[names.indexOf(uploaded[0])])
+      if (isSingleView) texture = await new TextureLoader().loadAsync(sources[uploaded[0]]!)
       else {
         const tile = 1024, canvas = document.createElement('canvas')
         canvas.width = tile * 3; canvas.height = tile * 2
