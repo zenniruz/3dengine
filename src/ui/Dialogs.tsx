@@ -40,7 +40,7 @@ function Actions({ s, text, action, danger, disabled, children }: {
 function ImportDialog({ s, kind }: { s: Studio; kind: ImportKind }) {
   const input = useRef<HTMLInputElement>(null)
   const [hover, setHover] = useState(false)
-  const [bone, setBone] = useState(s.project.prop?.bone ?? defaultHand(s.project.bones, s.selected))
+  const [near, setNear] = useState(-1)
   const prop = kind === 'prop', motion = kind === 'motion'
   return <Modal s={s} title={motion ? 'Add motions' : prop ? 'Import prop' : 'Import character'}>
     {!motion && s.bone && <div className="segments import-types">
@@ -48,26 +48,26 @@ function ImportDialog({ s, kind }: { s: Studio; kind: ImportKind }) {
       <button aria-pressed={prop} onClick={() => s.open('prop')}>Held prop</button>
     </div>}
     <p>{motion ? 'Import skeletal clips by matching bone names and rest orientations. Check the result before exporting.'
-      : prop ? 'Add a rigid object that follows a bone or moves freely. You can animate it separately. Its own rig and clips are ignored.'
+      : prop ? 'Props start free. Position the object and pose the hand separately, then use Connect. Starting near a bone only sets the initial placement.'
       : 'Choose a model and its supporting files together. All processing stays in this browser.'}</p>
-    {prop && <div className="inline-field">Attach to<Select label="Attachment bone" value={bone} onChange={v => setBone(+v)}>
-      <option value={-1}>None · Free in scene</option>
+    {prop && <div className="inline-field">Start near<Select label="Start near" value={near} onChange={v => setNear(+v)}>
+      <option value={-1}>In front of character</option>
       {s.project.bones.map((b,i) => <option key={i} value={i}>{b.name}</option>)}
     </Select></div>}
     <input hidden type="file" ref={input} aria-label={prop ? 'Prop files' : 'Model files'} multiple accept=".glb,.gltf,.bin,.fbx,.obj,.mtl,.png,.jpg,.jpeg,.webp,.bmp" onChange={e => {
-      if (e.target.files?.length) s.read(Array.from(e.target.files), kind, bone)
+      if (e.target.files?.length) s.read(Array.from(e.target.files), kind, near)
       e.target.value = ''
     }}/>
     <button className={`drop-zone ${hover ? 'hover' : ''}`} onClick={() => input.current?.click()}
       onDragOver={e => { e.preventDefault();setHover(true) }} onDragLeave={() => setHover(false)} onDrop={e => {
-        e.preventDefault(); e.stopPropagation();setHover(false);s.read(Array.from(e.dataTransfer.files), kind, bone)
+        e.preventDefault(); e.stopPropagation();setHover(false);s.read(Array.from(e.dataTransfer.files), kind, near)
       }}>
       <UploadCloud size={30} /><strong>Drop files here or <b>browse</b></strong><span>GLB, glTF, FBX{motion ? '' : ', OBJ'} · 100 MiB total</span>
     </button>
     {motion ? <button className="button wide" onClick={s.loadLibrary}><Film size={16}/> Add 9 studio motions</button>
       : prop ? <>
-        <button className="button wide" onClick={() => s.attachProp('Field camera', demoCamera(), bone)}><Camera size={16}/> Try demo camera</button>
-        <p className="muted">Include materials, buffers and images with your model. Adjust the grip in Animate.{s.project.prop && ' This replaces the current prop and its keys.'}</p>
+        <button className="button wide" onClick={() => s.addProp('Field camera', demoCamera(), near)}><Camera size={16}/> Try demo camera</button>
+        <p className="muted">Include materials, buffers and images. The prop’s own rig and clips are ignored.{s.project.prop && ' This replaces the current prop and its keys.'}</p>
       </> : <p className="muted">Include glTF buffers and textures, or OBJ materials and images. Rigged characters keep their bone hierarchy. Save the current character before replacing it.</p>}
   </Modal>
 }
@@ -96,9 +96,8 @@ function Review({ s }: { s: Studio }) {
       if (height && !(+height >= .01 && +height <= 1000)) { s.notify('Use a height between 0.01 and 1,000 m.'); return }
       s.acceptImport(up, yaw, height ? +height : undefined)
     }} />
-    {s.bone && !project.prop && <button className="button wide use-prop" onClick={() => s.attachProp(project.name, project.parts,
-      s.project.prop?.bone ?? defaultHand(s.project.bones, s.selected))}>
-      <PackagePlus size={16}/> {s.project.prop ? 'Replace held prop instead' : 'Attach as held prop instead'}</button>}
+    {s.bone && !project.prop && <button className="button wide use-prop" onClick={() => s.addProp(project.name, project.parts)}>
+      <PackagePlus size={16}/> {s.project.prop ? 'Replace prop instead' : 'Add as free prop instead'}</button>}
   </Modal>
 }
 function ExportDialog({ s }: { s: Studio }) {
@@ -266,10 +265,11 @@ export function Dialogs({ s }: { s: Studio }) {
       <p>Orbit by dragging empty space. Right-drag to pan, scroll to zoom, or click an axis to snap the view.</p>
       <div className="shortcuts">{[
         ['Rig / Weights / Animate','1 / 2 / 3'],['Select / Move / Rotate / Scale','Q / W / E / R'],['Frame / Grid / Skeleton','F / G / B'],
+        ['Highlight prop / Pick joint through prop','H / Shift + click'],
         ['Extend bone / Focus selection','Shift E / .'],['Undo / Redo','Ctrl Z / Ctrl Shift Z'],['Preview / Step','Space / ← →'],['Insert key / Remove key','K / Delete'],
         ['Subtract / Sample weight','Shift / Alt + drag'],['Save all as GLB','Ctrl S'],
       ].map(([name,shortcut]) => <div key={name}>{name}<kbd>{shortcut}</kbd></div>)}</div>
-      <p className="muted">In Rig, extend bones or add fingers, a tail or a cape. In Animate, drag a hand, foot or chain tip. Select the prop by name and press K to animate it. Export to save.</p>
+      <p className="muted">In Rig, extend bones or add fingers, a tail or a cape. In Animate, drag a hand, foot or chain tip. To connect a prop, place it first. Choose Connect, tap its dot or surface, then tap a bone. Esc cancels. Select the prop and press K to animate it.</p>
     </Modal>
     case 'reset': return <Modal s={s} title="Restore the demo?">
       <p>Replace this project and undo history with the original Atlas-01 character. Export first to keep your work.</p>

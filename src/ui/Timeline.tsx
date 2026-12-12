@@ -67,7 +67,7 @@ export function Timeline({ s }: { s: Studio }) {
     const observer = new ResizeObserver(([entry]) => setSpace(entry.contentRect.width))
     observer.observe(ruler.current); return () => observer.disconnect()
   }, [s.compactTimeline, !!clip])
-  return <section inert={!!s.previewBones} className={`timeline ${s.compactTimeline ? 'folded' : ''}`} aria-label="Timeline">
+  return <section inert={!!s.previewBones || s.connecting} className={`timeline ${s.compactTimeline ? 'folded' : ''}`} aria-label="Timeline">
     <div className="transport">
       <div className="clip-controls">
         <Film size={16} />

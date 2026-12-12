@@ -37,6 +37,7 @@ function App() {
       if (k === 'arrowright') { e.preventDefault();s.scrub(s.frame+1) }
       if (k === 'k') s.key()
       if (k === 'g') s.toggleDisplay('grid')
+      if (k === 'h' && !e.repeat && s.project.prop && s.mode !== 'Weights') s.toggleDisplay('highlight')
       if (k === 'b') s.toggleDisplay('skeleton')
       if (k === 'delete' || k === 'backspace') {
         if (s.mode === 'Animate') s.key(true)
@@ -75,7 +76,7 @@ function App() {
     <Timeline s={s} />
     <Footer s={s} />
     <Dialogs key={s.dialog} s={s} />
-    {s.notice && !s.busy && (!s.dialog || s.previewBones) && <div role="status" className="toast">{s.notice}</div>}
+    {s.notice && !s.busy && (!s.dialog || s.previewBones || s.connecting) && <div role="status" className="toast">{s.notice}</div>}
     {s.busy && (!s.dialog || s.previewBones) && <div className="busy"><LoaderCircle size={22}/>{s.busy}</div>}
     {dropping && <div className="dropping"><UploadCloud size={28}/> Drop a character to import</div>}
   </div>

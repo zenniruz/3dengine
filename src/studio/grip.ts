@@ -1,6 +1,6 @@
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { bounds, matrix, origin, quat, role, rotation, unpack, vec, worldMatrices } from './rig'
-import type { HeldProp, Joint, Part, Project, Transform } from './rig'
+import type { HeldProp, Joint, Part, Point, Project, Transform } from './rig'
 import { limb, reach } from './pose'
 import type { PoseEdits } from './pose'
 
@@ -99,23 +99,55 @@ export function propSocket(p: Project, id: number, parts: Part[]): Transform {
   return { position: offset.applyQuaternion(rotation).multiply(scale).toArray(), rotation: rotation.toArray(), scale: scale.toArray() }
 }
 
-// When releasing an attachment into the scene, freeze the current socket in
-// world space. The grip (and all its local keys) stay exactly as authored.
-export function remount(p: Project, pose: Transform[], id: number): HeldProp {
+export function gripBounds(prop: HeldProp) {
+  const box = bounds(prop.parts)
+  return prop.meshOffset ? box.translate(vec(prop.meshOffset)) : box
+}
+
+// Change the socket's parent in the *current pose*, not the bind pose. The
+// grip and its keyed TRS stay untouched. An optional point in grip space
+// becomes the new pivot: move the socket by the transformed point and move
+// every mesh the opposite way locally, so nothing jumps at this frame.
+export function remount(p: Project, pose: Transform[], id: number, anchor?: Point, grip = p.prop!.grip): HeldProp {
   const prop = p.prop!
-  if (id === prop.bone) return prop
-  const socket = id < 0 ? unpack(worldMatrices(p.bones, pose)[prop.bone].multiply(matrix(prop.socket)))
-    : propSocket(p, id, prop.parts)
-  return { ...prop, bone: id, socket }
+  if (id === prop.bone && !anchor) return prop
+  const world = worldMatrices(p.bones, pose)
+  const socket = matrix(prop.socket)
+  if (prop.bone >= 0) socket.premultiply(world[prop.bone])
+  let meshOffset = prop.meshOffset
+  if (anchor) {
+    const shift = vec(anchor).multiply(vec(grip.scale)).applyQuaternion(quat(grip.rotation))
+    socket.multiply(new Matrix4().makeTranslation(shift))
+    meshOffset = vec(meshOffset ?? [0, 0, 0]).sub(vec(anchor)).toArray()
+  }
+  if (id >= 0) socket.premultiply(world[id].clone().invert())
+  const local = unpack(socket)
+  // A TRS node cannot represent shear. Don't silently distort the object
+  // when a rotated parent inherits incompatible axis scales.
+  if (!socket.determinant() || matrix(local).elements.some((n,i) => !Number.isFinite(n)
+    || Math.abs(n - socket.elements[i]) > 1e-5 * Math.max(1, Math.abs(n)))) {
+    throw new Error('Cannot keep this placement. Use a bone with uniform scale.')
+  }
+  return { ...prop, bone: id, socket: local, meshOffset,
+    pickedBone: anchor ? id : prop.pickedBone, pickedPoint: anchor ?? prop.pickedPoint }
 }
 
 // A prop owns the freshly decoded meshes, not the source rig, weights or clips.
 // Fit the whole set once, never each mesh individually or on every frame.
-export function fitProp(p: Project, name: string, parts: Part[], bone: number): HeldProp {
+export function fitProp(p: Project, name: string, parts: Part[], bone = -1): HeldProp {
   const box = bounds(parts), center = box.getCenter(new Vector3()), size = box.getSize(new Vector3())
   const factor = width * characterHeight(p.parts) / Math.max(size.x, size.y, size.z)
   for (const { geometry } of parts) geometry.translate(-center.x, -center.y, -center.z).scale(factor, factor, factor)
   return { name, parts, bone, socket: propSocket(p, bone, parts), grip: origin() }
+}
+
+// “Start near” is only a placement aid. Take a snapshot of the requested
+// joint's socket now; even a hand-sized fit stays independent until Connect.
+export function placeProp(p: Project, pose: Transform[], name: string, parts: Part[], near = -1) {
+  const prop = fitProp(p, name, parts, near)
+  if (near < 0) return prop
+  const socket = unpack(worldMatrices(p.bones, pose)[near].multiply(matrix(prop.socket)))
+  return { ...prop, bone: -1, socket, ...(near >= 0 && { pickedBone: near, pickedPoint: [0, 0, 0] as Point }) }
 }
 
 /** Both hands share one animated frame. Solve at authoring time and keep the
@@ -152,7 +184,7 @@ export function holdPose(bones: Joint[], pose: Transform[], height: number,
     const scale = vec(unpack(world[prop.bone]).scale)
     const inFrame = new Matrix4().compose(primary.wrist, primary.basis.clone().invert(), scale)
       .multiply(matrix(prop.socket)).multiply(matrix(prop.grip))
-    const box = bounds(prop.parts).applyMatrix4(inFrame)
+    const box = gripBounds(prop).applyMatrix4(inFrame)
     box.getCenter(support.wrist)
     support.wrist.x += support.side * (height * support.clearance + box.getSize(new Vector3()).x / 2)
     support.wrist.z -= palm * height

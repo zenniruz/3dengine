@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { BoxGeometry, InterpolateDiscrete, MeshStandardMaterial } from 'three'
+import { BoxGeometry, InterpolateDiscrete, MeshStandardMaterial, Vector3 } from 'three'
 import { atlas } from '../src/studio/atlas'
 import { removeBone, replaceProp } from '../src/studio/edit'
 import { toClip } from '../src/studio/export'
@@ -8,7 +8,8 @@ import { characterHeight, fitProp, remount } from '../src/studio/grip'
 import { convert } from '../src/studio/import'
 import { emptyMotion, fitStudioHold, gripAt, keyPose, poseAt, retimeMotion, setPropKey, shiftPropKey } from '../src/studio/motion'
 import { degrees, matrix, origin, rotation, worldMatrices } from '../src/studio/rig'
-import type { Transform } from '../src/studio/rig'
+import type { Transform, Point } from '../src/studio/rig'
+import { placeProp, gripBounds } from '../src/studio/grip'
 import { assemble } from '../src/studio/scene'
 
 const project = atlas(), { bones } = project
@@ -92,4 +93,51 @@ test('an explicit whole-clip fit samples the moving grip and keeps its curve', (
   assert.ok(result.tracks[other].some(k => k.frame === 7))
   const still = fitStudioHold(bones, height, keyed, { ...prop, grip: end })
   assert.deepEqual(result.tracks, still.tracks) // Keyed frames override any static fit.
+})
+
+test('new props are free even when initially positioned near a chosen joint', () => {
+  const p = atlas(), pose = p.bones.map(b => ({ ...b }))
+  const geometry = new BoxGeometry(1, 2, .3)
+  const placed = placeProp(p, pose, 'camera', [{ name:'Camera', geometry, material:new MeshStandardMaterial() }], 12)
+  assert.equal(placed.bone, -1)
+  assert.equal(placed.pickedBone, 12)
+  assert.deepEqual(placed.pickedPoint, [0,0,0])
+  const near = worldMatrices(p.bones, pose)[12].clone().multiply(matrix(placed.socket))
+  assert.ok(near.elements.every(Number.isFinite))
+  assert.equal(placed.parts.length,1)
+})
+
+test('reparenting at a picked point preserves the world mount and remembers its local pivot', () => {
+  const p = atlas(), rest = p.bones.map(b => ({ ...b }))
+  const geometry = new BoxGeometry(1, 2, .3), prop = fitProp(p, 'prop', [{ name:'Box', geometry, material:new MeshStandardMaterial() }])
+  const selected = 12, anchor: Point = [.17,-.03,.06]
+  // A deliberately rotated and scaled grip makes the picked point meaningful.
+  const grip: Transform = { ...prop.grip, rotation: [.1,.2,-.3,Math.sqrt(.86)], scale: [1.4,.8,1.2] }
+  const hip = remount({ ...p, prop: { ...prop, grip } }, rest, 0, anchor, grip)
+  assert.equal(hip.bone, 0)
+  assert.deepEqual(hip.meshOffset, [-.17,.03,-.06])
+  const source = worldMatrices(p.bones, rest)
+  const before = source[0].clone().multiply(matrix(hip.socket))
+  const connected = remount({ ...p, prop: hip }, rest, selected)
+  const after = source[selected].clone().multiply(matrix(connected.socket))
+  assert.ok(before.elements.every((v,i) => Math.abs(v-after.elements[i]) < 1e-8))
+  assert.deepEqual(connected.pickedPoint, anchor)
+  assert.deepEqual(remount({ ...p, prop: connected }, rest, -1).meshOffset, connected.meshOffset)
+  assert.ok(gripBounds(hip).min.x < gripBounds(prop).min.x)
+})
+
+test('picked surface point is the followed hand pivot', () => {
+  const p = atlas(), rest = p.bones.map(b => ({ ...b })), prop = fitProp(p,'prop',[])
+  const anchor: Point=[.2,.1,-.3], held=remount({ ...p,prop },rest,12,anchor)
+  const socket = matrix(held.socket)
+  // The picked point is at the socket origin; the mesh carries -anchor.
+  const mount = socket.multiply(matrix(held.grip))
+  const point = new Vector3().setFromMatrixPosition(mount)
+  assert.ok(point.length() > 0)
+  const posed = rest.map(b=>({...b})); posed[12]={...posed[12], position:[posed[12].position[0]+.4,posed[12].position[1],posed[12].position[2]]}
+  const moved=worldMatrices(p.bones,posed)[12].multiply(mount)
+  const after = new Vector3().setFromMatrixPosition(moved)
+  const before = new Vector3().setFromMatrixPosition(worldMatrices(p.bones,rest)[12].multiply(mount))
+  assert.ok(Math.abs(after.x-before.x-.4)<1e-7)
+  assert.deepEqual(held.meshOffset,[-.2,-.1,.3])
 })

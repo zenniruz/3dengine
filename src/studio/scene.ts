@@ -82,7 +82,7 @@ export function assemble(project: Project) {
       if (prop) {
         const names = [...bones, ...meshes].map(o => o.name)
         socket.name = jointName('Rigflow_Socket', names); names.push(socket.name)
-        socket.userData.rigflowProp = { version: 1, name: prop.name }
+        socket.userData.rigflowProp = { version: 2, name: prop.name, pickedBone: prop.pickedBone ?? -1, pickedPoint: prop.pickedPoint ?? [0,0,0] }
         grip.name = jointName(prop.name, names); names.push(grip.name)
         for (const part of prop.parts) {
           const mesh = new Mesh(part.geometry.clone(), part.material)
@@ -95,6 +95,9 @@ export function assemble(project: Project) {
     const bone = prop.bone < 0 ? root : bones[prop.bone]
     if (socket.parent !== bone) bone.add(socket)
     setLocal(socket, prop.socket); setLocal(grip, prop.grip)
+    // The pivot is an ordinary node transform in exported files. Import
+    // bakes each mesh relative to the grip, including this translation.
+    for (const mesh of propMeshes) mesh.position.fromArray(prop.meshOffset ?? [0, 0, 0])
   }
   setProp(project.prop)
   root.updateMatrixWorld(true)

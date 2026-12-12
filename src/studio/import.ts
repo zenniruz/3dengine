@@ -169,7 +169,7 @@ function importWeights(m: Mesh, nodes: Object3D[]): Skin {
 function attachment(root: Object3D, nodes: Object3D[], meshes: Mesh[]) {
   for (const node of [root, ...nodes]) for (const socket of node.children) {
     const tag = socket.userData.rigflowProp, grip = socket.children[0]
-    if (tag?.version !== 1 || typeof tag.name !== 'string' || socket.children.length !== 1) continue
+    if (![1,2].includes(tag?.version) || typeof tag.name !== 'string' || socket.children.length !== 1) continue
     if (!grip.matrixWorld.elements.every(Number.isFinite) || !grip.matrixWorld.determinant()
       || !grip.scale.toArray().every(n => n > 0)) continue
     const held = new Set<Mesh>()
@@ -178,7 +178,7 @@ function attachment(root: Object3D, nodes: Object3D[], meshes: Mesh[]) {
       if (o instanceof Bone || o instanceof SkinnedMesh) rigid = false
       if (o instanceof Mesh && o.geometry.attributes.position) held.add(o)
     })
-    if (rigid && held.size && held.size < meshes.length) return { bone: nodes.indexOf(node), socket, grip, held, name: tag.name as string }
+    if (rigid && held.size && held.size < meshes.length) return { bone: nodes.indexOf(node), socket, grip, held, name: tag.name as string, tag }
   }
 }
 
@@ -241,8 +241,9 @@ export function convert(root: Object3D, clips: AnimationClip[], name: string, no
   if (mount) {
     const inverse = mount.grip.matrixWorld.clone().invert()
     prop = { name: mount.name, bone: mount.bone, socket: localOf(mount.socket), grip: localOf(mount.grip),
+      ...(mount.tag.version === 2 && Number.isInteger(mount.tag.pickedBone) && mount.tag.pickedBone >= -1 && mount.tag.pickedBone < bones.length && Array.isArray(mount.tag.pickedPoint) && mount.tag.pickedPoint.length === 3 && mount.tag.pickedPoint.every(Number.isFinite) && { pickedBone: mount.tag.pickedBone, pickedPoint: mount.tag.pickedPoint as [number,number,number] }),
       parts: [...mount.held].map(m => part(m, inverse)) }
-    notes.push(`Held prop: ${prop.name} on ${bones[prop.bone]?.name ?? 'the scene'}.`)
+    notes.push(`Held prop: ${mount.name} on ${bones[mount.bone]?.name ?? 'the scene'}.`)
   }
   if (!motionOnly && (!counts(parts).triangles || bounds(parts).getSize(new Vector3()).length() < 1e-8)) throw new Error('No usable geometry was found.')
   if (meshes.some(m => m.geometry.attributes.joints_1)) notes.push('Only the first four influences per vertex will be used and normalized.')

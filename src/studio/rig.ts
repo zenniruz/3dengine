@@ -31,6 +31,11 @@ export interface HeldProp {
   bone: number // -1 for a free-standing scene object
   socket: Transform
   grip: Transform
+  // Rigid translation of all parts under a user-picked grip pivot.
+  meshOffset?: Point
+  // Socket transform is rest-relative when attached, current-pose world when free.
+  pickedBone?: number
+  pickedPoint?: Point
 }
 export interface Project {
   name: string
@@ -44,7 +49,7 @@ export type Mode = 'Rig' | 'Weights' | 'Animate'
 export type Tool = 'select' | 'translate' | 'rotate' | 'scale'
 export type BrushMode = 'Add' | 'Subtract' | 'Smooth'
 export interface Brush { mode: BrushMode; radius: number; strength: number; mirror: boolean }
-export interface Display { prop: boolean; mesh: boolean; skeleton: boolean; grid: boolean; labels: boolean; wireframe: boolean }
+export interface Display { prop: boolean; highlight: boolean; mesh: boolean; skeleton: boolean; grid: boolean; labels: boolean; wireframe: boolean }
 export const FPS = 24
 export const MAX_BONES = 512
 export const MAX_SAMPLES = 350_000

@@ -138,6 +138,19 @@ async function jointDot(page: Page) {
   })
 }
 
+async function propDot(page: Page) {
+  return page.locator('canvas.overlay-canvas').evaluate(async element => {
+    await new Promise(requestAnimationFrame)
+    const c=element as HTMLCanvasElement, rect=c.getBoundingClientRect(), data=c.getContext('2d')!.getImageData(0,0,c.width,c.height).data
+    let x=0,y=0,n=0
+    for(let i=0;i<data.length;i+=4) if(data[i]===255 && data[i+1]===158 && data[i+2]===74) {
+      x+=(i/4)%c.width; y+=Math.floor(i/4/c.width); n++
+    }
+    if(!n) throw new Error('No prop connection point in the viewport')
+    return {x:rect.left+x/n*rect.width/c.width,y:rect.top+y/n*rect.height/c.height}
+  })
+}
+
 test('Animate solves drags, clamps the live Move gizmo, and undoes a whole mirrored pose at once', async ({ page }) => {
   await button(page, 'Animate').click()
   await button(page, 'New clip').click()
@@ -318,7 +331,8 @@ test('attach a second model, edit and switch its grip, play and reopen without r
   await edit(page, 'Current frame', 6)
   const keys = await page.locator('.key').count()
   await button(page, 'Add prop').click()
-  await expect(page.getByLabel('Attachment bone')).toHaveValue('12')
+  await expect(page.getByLabel('Start near')).toHaveValue('-1')
+  await page.getByLabel('Start near').selectOption('12')
   await page.getByLabel('Prop files').setInputFiles(obj)
   await expect(page.getByLabel('Inspector').getByText('Case')).toBeVisible()
   await expect(page.getByLabel('Current frame')).toHaveValue('6')
@@ -328,7 +342,13 @@ test('attach a second model, edit and switch its grip, play and reopen without r
   await edit(page, 'Grip rotation X', 20)
   await edit(page, 'Grip scale X', 1.2)
   await expect(page.getByLabel('Grip scale Y')).toHaveValue('1.20')
-  await page.getByLabel('Attach prop to').selectOption({ label: 'Hand_L' })
+  await expect(page.getByText('Free in scene')).toBeVisible()
+  await button(page, 'Connect').click()
+  const pin = await propDot(page)
+  await page.mouse.click(pin.x,pin.y)
+  await page.getByLabel('Connect to bone').waitFor()
+  await page.getByLabel('Scene panel').getByTitle('Hand_L', { exact: true }).click()
+  await expect(page.getByTitle('Connected to Hand_L')).toBeVisible()
   await button(page, 'Play (Space)').click()
   await expect(page.getByLabel('Current frame')).not.toHaveValue('6')
   await button(page, 'Pause (Space)').click()
@@ -339,6 +359,9 @@ test('attach a second model, edit and switch its grip, play and reopen without r
   const hand = nodes.find((n: {name: string}) => n.name === 'Hand_L')
   const mount = nodes[hand.children[0]], grip = nodes[mount.children[0]]
   expect(mount.extras.rigflowProp.name).toBe('Case')
+  expect(mount.extras.rigflowProp.version).toBe(2)
+  expect(mount.extras.rigflowProp.pickedBone).toBeGreaterThanOrEqual(0)
+  expect(mount.extras.rigflowProp.pickedPoint).toHaveLength(3)
   expect(nodes[grip.children[0]].skin).toBeUndefined()
   expect(grip.translation[2]).toBeCloseTo(.045)
   expect(grip.scale).toEqual([1.2, 1.2, 1.2])
@@ -350,13 +373,16 @@ test('attach a second model, edit and switch its grip, play and reopen without r
   await button(page, 'Held prop').click()
   await expect(page.getByLabel('Grip rotation X')).toHaveValue('20.0')
   await expect(page.getByLabel('Grip scale Z')).toHaveValue('1.20')
-  await expect(page.getByLabel('Attach prop to').locator('option:checked')).toHaveText('Hand_L')
+  await expect(page.getByTitle('Connected to Hand_L')).toBeVisible()
   await button(page, 'Remove prop').click()
   await expect(button(page, 'Add prop')).toBeVisible()
   await button(page, 'Undo (Ctrl Z)').click()
   await expect(page.getByLabel('Grip offset Z')).toHaveValue('0.045')
   await button(page, 'Replace prop').click()
   await button(page, 'Try demo camera').click()
+  await button(page, 'Connect').click()
+  await button(page, 'Use center').click()
+  await page.getByLabel('Scene panel').getByTitle('Hand_L', { exact: true }).click()
   await button(page, 'Key hold pose').click()
   await expect(page.getByTitle('Hand_L · Frame 0', { exact: true })).toHaveCount(1)
   await button(page, 'View Aim').click()
@@ -371,17 +397,23 @@ test('pick an imported prop over a joint, transform just the object and retime i
   await button(page, 'New clip').click()
   await page.getByRole('dialog').getByLabel('Name').fill('Case turn')
   await button(page, 'Save').click()
-  // Put a box directly in front of the selected joint. The overlaid dot
-  // must not capture this click, even with the skeleton visible.
-  const hip = await jointDot(page)
+  // Place the prop near the hip, while retaining independent selection and connection.
   const mesh = new Mesh(new BoxGeometry(2,1,1).translate(200,0,0), new MeshStandardMaterial())
   await button(page, 'Add prop').click()
-  await page.getByLabel('Attachment bone').selectOption('0')
+  await page.getByLabel('Start near').selectOption('0')
   await page.getByLabel('Prop files').setInputFiles({ name: 'Case.obj', mimeType: 'text/plain', buffer: Buffer.from(new OBJExporter().parse(mesh)) })
   await expect(button(page, 'Move (W)')).toHaveAttribute('aria-pressed', 'true')
   await button(page, 'Pose').click()
   await expect(button(page, 'Scale (R)')).toBeDisabled()
-  await page.mouse.click(hip.x, hip.y)
+  await button(page, 'Select prop').click()
+  await expect(page.getByText('Free in scene')).toBeVisible()
+  await button(page, 'Highlight prop').click()
+  await button(page, 'Highlight prop').click()
+  await button(page, 'Select prop').click()
+  await button(page, 'Connect').click()
+  await button(page, 'Use center').click()
+  await page.getByLabel('Scene panel').getByTitle('Hand_L', { exact: true }).click()
+  await expect(button(page, 'Disconnect')).toBeVisible()
   await expect(button(page, 'Select prop')).toHaveAttribute('aria-pressed', 'true')
   await expect(button(page, 'Scale (R)')).toBeEnabled()
   await button(page, 'Hide prop').click()
@@ -444,7 +476,7 @@ test('pick an imported prop over a joint, transform just the object and retime i
   await page.getByTitle('Idle', { exact: true }).click()
   await expect(page.getByLabel('Grip offset X')).toHaveValue('0.000')
   await page.getByTitle('Case turn', { exact: true }).click()
-  await page.getByLabel('Attach prop to').selectOption('-1')
+  await button(page, 'Disconnect').click()
   await button(page, 'Play (Space)').click()
   await expect(page.getByLabel('Grip offset X')).not.toHaveValue('0.000')
   await button(page, 'Pause (Space)').click()
@@ -457,7 +489,7 @@ test('pick an imported prop over a joint, transform just the object and retime i
   await page.getByLabel('Model files').setInputFiles(input)
   await button(page, 'Replace character').click()
   await button(page, 'Select prop').click()
-  await expect(page.getByLabel('Attach prop to')).toHaveValue('-1')
+  await expect(page.getByText('Free in scene')).toBeVisible()
   await page.getByTitle('Case turn', { exact: true }).click()
   await midpoint()
   await button(page, 'Clear keys').click()

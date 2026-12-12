@@ -30,7 +30,7 @@ export function Hierarchy({ s }: { s: Studio }) {
   walk(-1,0)
   const arrow = (id: number) => <IconButton icon={fold.has(id) ? ChevronRight : ChevronDown} label={`${fold.has(id) ? 'Expand' : 'Collapse'} ${p.bones[id]?.name ?? (id === -1 ? 'armature' : 'model')}`} size={14} onClick={() => flip(id)} />
   const eye = (what: 'mesh' | 'skeleton' | 'prop') => <IconButton icon={s.display[what] ? Eye : EyeOff} size={15} label={`${s.display[what] ? 'Hide' : 'Show'} ${what}`} onClick={() => s.toggleDisplay(what)} />
-  const showMotions = s.mode === 'Animate' && clips
+  const showMotions = s.mode === 'Animate' && clips && !s.connecting
   const panel = useRef<HTMLElement>(null)
   const count = useRef(p.bones.length)
   useEffect(() => {
@@ -49,15 +49,15 @@ export function Hierarchy({ s }: { s: Studio }) {
     panel.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
   }, [s.selected, s.editingProp, s.clipIndex, showMotions, s.drawer, fold])
   return <aside ref={panel} inert={!!s.previewBones} className={`left-panel panel ${s.drawer === 'left' ? 'open' : ''}`} aria-label="Scene panel">
-    {s.mode === 'Animate' && <div className="panel-tabs"><button className={clips ? 'chosen' : ''} onClick={() => setClips(true)}>Clips</button>
+    {s.mode === 'Animate' && !s.connecting && <div className="panel-tabs"><button className={clips ? 'chosen' : ''} onClick={() => setClips(true)}>Clips</button>
       <button className={!clips ? 'chosen' : ''} onClick={() => setClips(false)}>Hierarchy</button></div>}
     <div className="panel-head">
       {showMotions ? <><Clapperboard size={16} /> Motion library <span className="grow" />
         <IconButton icon={Plus} label="New animation clip" onClick={s.addClip} /></> : <>
-        <ListTree size={17} /> Hierarchy <span className="grow" />
+        <ListTree size={17} /> {s.connecting ? 'Choose a bone' : 'Hierarchy'} <span className="grow" />
         <IconButton icon={fold.size ? ChevronsUpDown : ChevronsDownUp} label={fold.size ? 'Expand all' : 'Collapse all'}
           onClick={() => setFold(fold.size ? new Set() : new Set(children.keys()))} />
-        {s.mode !== 'Rig' && <IconButton icon={Plus} size={17} label="Add bone" onClick={() => s.open('add')} />}
+        {s.mode !== 'Rig' && !s.connecting && <IconButton icon={Plus} size={17} label="Add bone" onClick={() => s.open('add')} />}
       </>}
       <IconButton className="drawer-only" icon={X} label="Close hierarchy" onClick={() => s.setDrawer(null)} />
     </div>
@@ -78,9 +78,9 @@ export function Hierarchy({ s }: { s: Studio }) {
         {query ? <IconButton icon={X} label="Clear search" size={13} onClick={() => search('')} /> : <kbd>/</kbd>}
       </label>
       <div className="tree scroll">
-        {!query && <div className="tree-row root-row">{arrow(-2)}<Box size={16} /><button className="tree-name" onClick={() => flip(-2)}>{p.name}</button></div>}
-        {(!fold.has(-2) || query) && <>
-          {!query && <>
+        {!query && !s.connecting && <div className="tree-row root-row">{arrow(-2)}<Box size={16} /><button className="tree-name" onClick={() => flip(-2)}>{p.name}</button></div>}
+        {(s.connecting || !fold.has(-2) || query) && <>
+          {!query && !s.connecting && <>
             <div className="tree-row group-row mesh-row"><span className="arrow-space" /><Triangle size={14} />
               <button className="tree-name" onClick={() => s.toggleDisplay('mesh')}>Mesh</button>{eye('mesh')}</div>
             {p.prop && <div className={`tree-row group-row prop-row ${s.editingProp ? 'selected' : ''}`}>
@@ -89,10 +89,10 @@ export function Hierarchy({ s }: { s: Studio }) {
             <div className="tree-row group-row rig-row">{arrow(-1)}<Waypoints size={16} />
               <button className="tree-name" onClick={() => flip(-1)}>Armature</button><span className="count">{p.bones.length}</span>{eye('skeleton')}</div>
           </>}
-          {(!fold.has(-1) || query) && rows.map(({id,depth}) => <div key={id} className={`tree-row bone-row ${id === s.selected && !s.editingProp ? 'selected' : ''}`}>
+          {(s.connecting || !fold.has(-1) || query) && rows.map(({id,depth}) => <div key={id} className={`tree-row bone-row ${id === s.selected && !s.editingProp ? 'selected' : ''}`}>
             <span className="tree-guides" style={{ width: query ? 0 : Math.min(6,depth + 1) * 11 }} />
             {children.has(id) && !query ? arrow(id) : <span className="arrow-space" />}
-            <button title={p.bones[id].name} className="tree-name" aria-pressed={!s.editingProp && s.selected === id} onClick={() => s.select(id)}>
+            <button title={p.bones[id].name} className="tree-name" aria-pressed={!s.editingProp && s.selected === id} onClick={() => s.connecting ? s.connectProp(id) : s.select(id)}>
               <Bone size={14} /><span>{p.bones[id].name}</span></button>
             {!s.editingProp && s.selected === id && <i className="selected-dot" />}
           </div>)}
@@ -100,7 +100,7 @@ export function Hierarchy({ s }: { s: Studio }) {
         {query && !rows.length && <div className="empty">No matching bones.</div>}
         {!p.bones.length && !query && <div className="empty">No bones yet. Fit a humanoid template or use Add bone to start a custom rig.</div>}
       </div>
-      <div className="panel-bottom">
+      {!s.connecting && <div className="panel-bottom">
         {s.mode === 'Rig' && <div className="rig-buttons">
           <button className="button" onClick={() => s.open('add')}><Plus size={15}/> Add bone</button>
           <button className="button" disabled={!s.bone} onClick={() => s.open('fingers')} title="Create finger chains on a hand"><Hand size={15}/> Fingers</button>
@@ -110,7 +110,7 @@ export function Hierarchy({ s }: { s: Studio }) {
           <button className="button" disabled={!s.bone} onClick={() => s.startChains('Cape')} title="Add a cape with linked strands"><Wind size={15}/> Cape</button>
         </div>}
         <button className="button wide accent-outline" onClick={() => s.open('fit')}><WandSparkles size={16}/> Auto-rig</button>
-      </div>
+      </div>}
     </>}
   </aside>
 }

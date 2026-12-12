@@ -130,7 +130,7 @@ function Transforms({ s }: { s: Studio }) {
   </Section>
 }
 function PropInspector({ s }: { s: Studio }) {
-  const prop = s.project.prop!
+  const prop = s.project.prop!, parent = s.project.bones[prop.bone]
   const keyed = !!s.clip?.propKeys?.length
   const aim = s.project.clips.findIndex(c => c.name === 'Aim')
   return <>
@@ -142,10 +142,13 @@ function PropInspector({ s }: { s: Studio }) {
       <IconButton className="destructive" label="Remove prop" icon={Trash2} size={15} onClick={s.removeProp} />
     </div>
     <div className="attachment">
-      <div className="inline-field">Attach to<Select label="Attach prop to" value={prop.bone} onChange={v => s.changeHand(+v)} disabled={s.playing}>
-        <option value={-1}>None · Free in scene</option>
-        {s.project.bones.map((b,i) => <option key={i} value={i}>{b.name}</option>)}
-      </Select></div>
+      <div className="inline-field mount">
+        <span title={parent ? `Connected to ${parent.name}` : 'Not connected to a bone'}>{parent?.name ?? 'Free in scene'}</span>
+        {parent ? <button className="button" onClick={() => s.connectProp(-1)} title="Disconnect at the current placement">
+          <Link2Off size={15}/>Disconnect</button> :
+          <button className="button accent-outline" aria-label="Connect prop" onClick={() => s.open('connect')}>
+            <Link2 size={15}/>Connect</button>}
+      </div>
       <div className="grip-buttons">
         {s.clip ? <button className="button accent-outline" disabled={s.playing} onClick={() => s.key()} title="Insert prop key at the current frame (K)">
           <DiamondPlus size={15}/>Key prop</button> : <button className="button accent-outline" onClick={s.addClip}><Plus size={15}/>Create clip</button>}
@@ -195,7 +198,7 @@ function Weights({ s }: { s: Studio }) {
 }
 export function Inspector({ s }: { s: Studio }) {
   const pair = mirrorIndex(s.project.bones, s.selected)
-  return <aside inert={!!s.previewBones} className={`right-panel panel ${s.drawer === 'right' ? 'open' : ''}`} aria-label="Inspector">
+  return <aside inert={!!s.previewBones || s.connecting} className={`right-panel panel ${s.drawer === 'right' ? 'open' : ''}`} aria-label="Inspector">
     <div className="panel-head"><SlidersHorizontal size={16}/> Inspector<span className="grow" />
       <IconButton className="drawer-only" icon={X} label="Close inspector" onClick={() => s.setDrawer(null)} />
     </div>
@@ -223,6 +226,8 @@ export function Inspector({ s }: { s: Studio }) {
       </> : <div className="no-bone"><Bone size={26}/><strong>No skeleton</strong><p className="muted">Auto-rig a humanoid or create the first bone of a custom skeleton.</p>
         <button className="button" onClick={() => s.open('add')}>Add root bone</button></div>}
       <Section title="Viewport">
+        {s.project.prop && s.mode !== 'Weights' && <Toggle label="Highlight prop" value={s.display.highlight}
+          disabled={!s.display.prop} change={() => s.toggleDisplay('highlight')} />}
         <Toggle label="Show skeleton" value={s.display.skeleton} change={() => s.toggleDisplay('skeleton')} />
         <Toggle label="Bone names" value={s.display.labels} change={() => s.toggleDisplay('labels')} disabled={!s.display.skeleton} />
         <Toggle label="Floor grid" value={s.display.grid} change={() => s.toggleDisplay('grid')} />

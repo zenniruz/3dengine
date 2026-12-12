@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Vector3 } from 'three'
+import { matrix, unpack, worldMatrices } from './studio/rig'
 import { atlas } from './studio/atlas'
 import { editRest, extendBone, insertBone, removeBone, replaceProp, resizedBone } from './studio/edit'
 import { addFingerChains } from './studio/fingers'
@@ -12,7 +13,7 @@ import type { Brush, Display, Fit, Landmarks, Mode, Motion, Part, Point, Project
 import { emptyMotion, fitStudioHold, gripAt, holdCurve, keyPose, motionLibrary, poseAt, restoreTracks, retarget, setKey, setPropKey, shiftKey, shiftPropKey } from './studio/motion'
 import { editPose, limb, movePose } from './studio/pose'
 import type { PoseEdits } from './studio/pose'
-import { characterHeight, defaultHand, fitProp, holdPose, propSocket, remount } from './studio/grip'
+import { characterHeight, gripBounds, holdPose, placeProp, remount } from './studio/grip'
 import { autoWeights, analyze } from './studio/worker'
 import type { Topology } from './studio/skin'
 import { copySkin, fallbackBone, setInfluence } from './studio/skin'
@@ -21,7 +22,7 @@ import type { Input } from './studio/import'
 import type { Format, Include } from './studio/export'
 
 export type ImportKind = 'import' | 'motion' | 'prop'
-export type Dialog = ImportKind | 'review' | 'export' | 'add' | 'fingers' | 'chains' | 'rename' | 'remove' | 'fit' | 'bind' | 'help' | 'reset' | 'clip' | 'newClip' | 'discard' | 'hold' | null
+export type Dialog = ImportKind | 'review' | 'export' | 'add' | 'fingers' | 'chains' | 'rename' | 'remove' | 'fit' | 'bind' | 'help' | 'reset' | 'clip' | 'newClip' | 'discard' | 'hold' | 'connect' | null
 export type Channel = number | 'prop'
 export type Pick = { part: number; vertex: number }
 // History shares unchanged geometry, motion tracks and skin arrays. Full-mesh
@@ -48,7 +49,7 @@ function remember(past: Project[], project: Project) {
   }
 }
 function assets(p: Project) { return p.prop ? [p.parts, p.prop.parts] : [p.parts] }
-const initialDisplay: Display = { prop: true, mesh: true, skeleton: true, grid: true, labels: false, wireframe: false }
+const initialDisplay: Display = { prop: true, highlight: true, mesh: true, skeleton: true, grid: true, labels: false, wireframe: false }
 
 export function useStudio() {
   const [project, setProject] = useState(atlas)
@@ -57,6 +58,7 @@ export function useStudio() {
   const [lockLengths, setLockLengths] = useState(true)
   const [focusProp, setFocusProp] = useState(false)
   const [isolated, setIsolated] = useState(false)
+  const [linkPoint, setLinkPoint] = useState<Point | null>(null)
   const [selected, setSelected] = useState(0)
   const [clipIndex, changeClip] = useState(0)
   const [frame, moveFrame] = useState(0)
@@ -84,6 +86,7 @@ export function useStudio() {
   const past = useRef<Project[]>([]), future = useRef<Project[]>([])
   const timer = useRef<number>(0)
   const changed = useRef(false)
+  const connecting = dialog === 'connect'
   const editingProp = mode === 'Animate' && !!project.prop && focusProp
   const soloProp = editingProp && isolated && display.prop && !playing
   const locked = mode === 'Animate' && !editingProp && lockLengths
@@ -170,7 +173,12 @@ export function useStudio() {
     showDialog(null); setReview(null); setDrawer(null); setResetCamera(n => n + 1)
   }
   function open(value: Dialog) {
-    if (value === 'prop' && !bone) { notify('Add a bone before attaching a prop.'); return }
+    if (value === 'prop' && !bone) { notify('Add a bone before adding a prop.'); return }
+    if (value === 'connect') {
+      if (!project.prop || project.prop.bone >= 0 || mode === 'Weights') return
+      setLinkPoint(null); setIsolated(false)
+      setDisplay(d => ({ ...d, prop: true }))
+    }
     if ((value === 'add' || value === 'fingers' || value === 'chains') && project.bones.length >= MAX_BONES) { notify(`Limit: ${MAX_BONES} bones.`); return }
     if (value === 'fit') {
       try { setFit(initialFit(project.parts)) }
@@ -331,17 +339,33 @@ export function useStudio() {
       update({ ...project, bones: restPose(selected, local) })
     }
   }
-  function attachProp(name: string, parts: Part[], id: number) {
-    const prop = fitProp(project, name, parts, id)
+  function addProp(name: string, parts: Part[], near = -1) {
+    // Adding a prop opens Animate, even from the rest-pose workspace.
+    const current = clip ? poseAt(project.bones, clip, frame) : project.bones
+    const prop = placeProp(project, current, name, parts, near)
     update(replaceProp(project, prop)); editProp(); setTool('translate'); setIsolated(false)
     // A model dropped on the main canvas can also be kept from Review.
     // Its parts now belong to the prop; closing must not dispose them.
     setReview(null); showDialog(null); setDrawer(null)
-    notify(`${name} selected · W move · E rotate · R scale · K key prop`)
+    notify(`${name} is free. Position the prop and hand, then choose Connect.`)
   }
-  function changeHand(id: number) {
-    if (!project.prop || id === project.prop.bone) return
-    update({ ...project, prop: remount(project, pose, id) }); editProp()
+  const propCenter = connecting && project.prop ? gripBounds(project.prop).getCenter(new Vector3()).toArray() : null
+  function connectProp(id: number) {
+    if (!project.prop || id === project.prop.bone || (id >= 0 && (!connecting || !linkPoint || !project.bones[id]))) return
+    try {
+      const held = project.prop!
+      const staged = held.pickedPoint && held.pickedBone !== undefined && held.pickedBone >= 0
+        ? { ...project, prop: { ...held, bone: held.pickedBone, socket: unpack(worldMatrices(project.bones, pose)[held.pickedBone].clone().invert().multiply(matrix(held.socket))) } }
+        : project
+      const prop = remount(staged, pose, id, id < 0 ? undefined : linkPoint!, grip)
+      update({ ...project, prop })
+      if (id >= 0) {
+        setSelected(id); setTool('select'); setFocusProp(mode === 'Animate')
+        setDisplay(d => ({ ...d, skeleton: true }))
+      }
+      setLinkPoint(null); open(null)
+      notify(id < 0 ? `${prop.name} disconnected · Free in scene` : `${prop.name} connected to ${project.bones[id].name}`)
+    } catch (e) { notify((e as Error).message) }
   }
   function removeProp() {
     update(replaceProp(project)); select(selected); setDisplay(d => ({ ...d, prop: true }))
@@ -451,7 +475,8 @@ export function useStudio() {
       if (fitBones && prop && prop.bone >= 0) {
         const hand = role(project.bones[prop.bone].name)
         const bone = bones.findIndex(b => role(b.name) === hand)
-        prop = bone < 0 ? undefined : { ...prop, bone, socket: propSocket({ ...project, bones }, bone, prop.parts) }
+        // Preserve a hand-placed mount rather than auto-fitting it again.
+        prop = bone < 0 ? undefined : remount({ ...project, bones, prop: { ...prop, bone: prop.pickedBone ?? prop.bone } }, bones, bone)
       }
       update({ ...project, bones, skins, clips, prop })
       if (fitBones) { select(0); changeClip(0); moveFrame(0); setMode('Rig'); setTool('select'); setDisplay(initialDisplay) }
@@ -469,11 +494,11 @@ export function useStudio() {
       notify('Nine motions mapped by bone name. Check joint alignment and contacts.')
     } catch (e) { notify((e as Error).message) }
   }
-  function read(files: File[], kind: ImportKind = 'import', hand = defaultHand(project.bones, selected)) {
+  function read(files: File[], kind: ImportKind = 'import', near = -1) {
     return job(kind === 'motion' ? 'Mapping motion…' : kind === 'prop' ? 'Preparing prop…' : 'Inspecting geometry…', async () => {
       const { readFiles } = await import('./studio/import')
       const input = await readFiles(files, kind === 'motion' ? project : kind === 'prop' ? 'prop' : undefined)
-      if (kind === 'prop') return attachProp(input.project.name, input.project.parts, hand)
+      if (kind === 'prop') return addProp(input.project.name, input.project.parts, near)
       if (kind === 'motion') {
         update(input.project); changeClip(project.clips.length); moveFrame(0); switchMode('Animate'); open(null)
         notify('Motion mapped. Inspect contacts before exporting.'); return
@@ -507,7 +532,8 @@ export function useStudio() {
     fit, setFit, fitBones, pins, pairPins, setPairPins, pinJoint, clearPins: () => setPins(new Map()),
     dialog, open, review, busy, notice, notify, resetCamera, drawer, setDrawer,
     focus, focusJoint, restPose, resizeBone, extend, fingers, compactTimeline, setCompactTimeline, undo, canUndo: !!past.current.length, canRedo: !!future.current.length,
-    editingProp, grip, selectProp, focusPropView, soloProp, toggleSolo, selectChannel, attachProp, changeHand, removeProp, keyHold,
+    editingProp, grip, selectProp, focusPropView, soloProp, toggleSolo, selectChannel, addProp, removeProp, keyHold,
+    connecting, propCenter, linkPoint, setLinkPoint, connectProp,
     locked, toggleLock: () => { setLockLengths(!lockLengths); setTool('select') },
     restoreMotion, canRestore: !!restoreIds.length, targetPose, localPose, commitPose, resetPose, transform, parent, renameBone, add, remove, paint, changeWeight, bindRig, loadLibrary, read, acceptImport, save,
     unsaved: changed.current, reset: () => replace(atlas()),

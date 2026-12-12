@@ -5,7 +5,7 @@ import { IconButton, Menu } from './Controls'
 
 const modes = [['Rig', Bone], ['Weights', Brush], ['Animate', Clapperboard]] as const
 export function Header({ s }: { s: Studio }) {
-  return <header className="topbar" inert={!!s.previewBones}>
+  return <header className="topbar" inert={!!s.previewBones || s.connecting}>
     <div className="identity">
       <div className="brand"><img src="./rigflow.svg" alt="" /><span>Rigflow</span></div>
       <span className="divider" />
@@ -34,7 +34,7 @@ export function Header({ s }: { s: Studio }) {
 export function Footer({ s }: { s: Studio }) {
   const { parts, prop } = s.project
   const { vertices, triangles } = counts(prop ? [...parts, ...prop.parts] : parts)
-  return <footer inert={!!s.previewBones}>
+  return <footer inert={!!s.previewBones || s.connecting}>
     <div className="metrics"><span className="ready"><i />{s.playing ? `Playing · ${FPS * s.speed} fps` : 'Ready'}</span>
       <span className="divider" />{s.project.bones.length} bones<span>·</span>{vertices.toLocaleString('en-US')} vertices<span>·</span>{triangles.toLocaleString('en-US')} tris</div>
     <div className="mouse-tips">{s.mode === 'Weights' ? <><Mouse /> Paint <span>Shift</span> Subtract <span>Alt</span> Sample</> : <><Orbit /> Orbit <Move /> Pan <ZoomIn /> Zoom</>}</div>

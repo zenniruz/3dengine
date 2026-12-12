@@ -1,6 +1,7 @@
 import { Vector3 } from 'three'
 import type { Camera } from 'three'
 import type { Joint, Landmarks } from '../studio/rig'
+import { chainRoot } from '../studio/chainPose'
 
 export type XY = { x: number; y: number }
 export type ViewName = 'Perspective' | 'Front' | 'Back' | 'Right' | 'Left' | 'Top' | 'Bottom'
@@ -34,6 +35,28 @@ export function drawAxes(ctx: CanvasRenderingContext2D, camera: Camera, width: n
   }
   return axes.reverse()
 }
+function string(ctx: CanvasRenderingContext2D, a: XY, b: XY, active: boolean, width: number, dashed = false) {
+  if (dashed) ctx.setLineDash([3, 4])
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y)
+  ctx.lineWidth = width + 1.5; ctx.strokeStyle = '#0b1d2bbb'; ctx.stroke()
+  ctx.lineWidth = width; ctx.strokeStyle = active ? '#ffab5a' : '#79f5df'; ctx.stroke()
+  if (dashed) ctx.setLineDash([])
+}
+
+export function drawPropLink(ctx: CanvasRenderingContext2D, pin: XY, end: XY | undefined, active: boolean, picking: boolean, snapped: boolean) {
+  ctx.save(); ctx.lineCap = 'round'
+  if (end) {
+    string(ctx, pin, end, active, picking || active ? 1.8 : 1.35, !snapped)
+    if (snapped) dot(ctx, end, 5.8, 'transparent', active ? '#ffab5a' : '#79f5df', 1.2)
+  }
+  if (picking) {
+    dot(ctx, pin, 10, '#22130988', '#28190d', 3.5)
+    dot(ctx, pin, 10, 'transparent', '#fff3d6', 1.8)
+  }
+  dot(ctx, pin, picking ? 5.8 : active ? 4 : 3.2, active ? '#ff9e4a' : '#a1fff1', '#122437', 1.4)
+  ctx.restore()
+}
+
 export function drawBones(ctx: CanvasRenderingContext2D, points: ReturnType<typeof projectToCanvas>[], bones: Joint[], selected: number, hover: number, labels: boolean, pins?: Landmarks, preview = Infinity) {
   ctx.lineJoin = 'round'; ctx.lineCap = 'round'
   const group = bones[selected]?.chain?.group, opacity = ctx.globalAlpha
@@ -44,15 +67,23 @@ export function drawBones(ctx: CanvasRenderingContext2D, points: ReturnType<type
   for (let i = 0; i < bones.length; i++) {
     const a = points[bones[i].parent], b = points[i]
     if (!a?.visible || !b.visible) continue
+    ctx.globalAlpha = alpha(i)
+    const active = selected === i || i >= preview
+    // Secondary rigs read as strands, not wedges. Keep the centerline on
+    // the actual link so selection and the visible guide agree at any zoom.
+    if (bones[i].chain) {
+      const anchor = chainRoot(bones, i)
+      const width = anchor ? 1 : selected === i || hover === i ? 2 : 1.35
+      string(ctx, a, b, active || hover === i, width, anchor)
+      continue
+    }
     const d = distance(a, b)
     if (d < 7) continue
-    ctx.globalAlpha = alpha(i)
     const x = (b.x - a.x) / d, y = (b.y - a.y) / d
     const w = Math.min(5, d * .096), l = d * .23
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(a.x + x*l - y*w,a.y + y*l + x*w)
     ctx.lineTo(b.x,b.y); ctx.lineTo(a.x + x*l + y*w,a.y + y*l - x*w); ctx.closePath()
     ctx.lineWidth = 3.6; ctx.strokeStyle = '#0b203083'; ctx.stroke()
-    const active = selected === i || i >= preview
     ctx.lineWidth = 1.35; ctx.strokeStyle = active ? '#ffad58' : '#8fddff'; ctx.stroke()
     ctx.fillStyle = active ? '#ff8623ce' : '#46b8fa90'; ctx.fill()
   }
@@ -60,8 +91,18 @@ export function drawBones(ctx: CanvasRenderingContext2D, points: ReturnType<type
     if (!pt.visible) continue
     ctx.globalAlpha = alpha(i)
     const active = i === selected || pins?.has(i), hot = i === hover
-    if (active || hot) dot(ctx, pt, 10.5, '#ff934640', '#ff9346', 1.7)
-    dot(ctx, pt, active ? 5.4 : hot ? 5 : 4.3, active ? '#ff913f' : i >= preview ? '#ffc88f' : '#b7eaff', active || i >= preview ? '#50250e' : '#163048', 1.7)
+    if (bones[i].chain) {
+      // Small knots keep dense chains readable. The pointer hit radius is
+      // intentionally unchanged; only the active/hovered handle grows.
+      const anchor = chainRoot(bones, i)
+      const color = active ? '#ff913f' : hot || i >= preview ? '#ffc27e' : '#a1fff1'
+      if (active || hot) dot(ctx, pt, 7.5, '#ff93462b', '#ff9346', 1.35)
+      if (anchor && !active && !hot) dot(ctx, pt, 3.3, '#13242e', color, 1.4)
+      else dot(ctx, pt, active || hot ? 4 : 2.45, color, active ? '#50250e' : '#0c3142', 1.2)
+    } else {
+      if (active || hot) dot(ctx, pt, 10.5, '#ff934640', '#ff9346', 1.7)
+      dot(ctx, pt, active ? 5.4 : hot ? 5 : 4.3, active ? '#ff913f' : '#b7eaff', active ? '#50250e' : '#163048', 1.7)
+    }
     if (labels || hot) {
       ctx.font = '500 11px "Inter Variable", sans-serif';ctx.textAlign = 'left';ctx.textBaseline = 'middle'
       const name = bones[i].name, w = ctx.measureText(name).width
