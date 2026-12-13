@@ -222,7 +222,7 @@ export function useStudio() {
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     }, 'image/png')
   }
-  async function projectImage(target: string, sources: Partial<Record<'front' | 'back', string>>, scale: number, offsetX: number, offsetY: number, size = 1024, sharpness = .7, frontFlip = false) {
+  async function projectImage(target: string, sources: Partial<Record<'front' | 'back', string>>, scale: number, offsetX: number, offsetY: number, size = 1024, sharpness = .7, frontFlip = false, frontBounds: [number,number,number,number] = [0,1,0,1], backBounds: [number,number,number,number] = [0,1,0,1]) {
     const isProp = target.startsWith('prop:')
     const partIndex = Number(target.split(':')[1] ?? 0)
     const sourceParts = isProp ? project.prop?.parts : project.parts
@@ -237,7 +237,7 @@ export function useStudio() {
       const front = await readImage(frontSrc), back = backSrc ? await readImage(backSrc) : undefined
       const originalIndex = part.geometry.index
       const baked = bakeProjection(part.geometry, front, back, {
-        size, sharpness, frontCrop: [0,1,0,1], backCrop: [0,1,0,1], frontFlip,
+        size, sharpness, frontBounds, backBounds, frontFlip,
         scale, offsetX, offsetY,
       })
       const geometry = baked.geometry, texture = baked.texture

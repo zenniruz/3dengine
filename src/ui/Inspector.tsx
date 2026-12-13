@@ -209,10 +209,10 @@ function ImageProjection({ s }: { s: Studio }) {
   const [resolution, setResolution] = useState(1024)
   const [sharpness, setSharpness] = useState(.7)
   const [frontFlip, setFrontFlip] = useState(false)
-  const [crop, setCrop] = useState<[number, number, number, number]>([0, 1, 0, 1])
-  const [backCrop, setBackCrop] = useState<[number, number, number, number]>([0, 1, 0, 1])
-  const cropStart = useRef<[number, number] | null>(null)
-  const cropBox = useRef<HTMLDivElement>(null)
+  const [frontAlign, setFrontAlign] = useState<[number, number, number, number]>([0, 1, 0, 1])
+  const [backAlign, setBackAlign] = useState<[number, number, number, number]>([0, 1, 0, 1])
+  const alignStart = useRef<[number, number] | null>(null)
+  const alignBox = useRef<HTMLDivElement>(null)
   const views: [View, string][] = [['front','Front image'], ['back','Back image (optional)']]
   async function fitBox(source: string): Promise<[number, number, number, number]> {
     const image = new Image(); image.src = source; await image.decode()
@@ -249,58 +249,46 @@ function ImageProjection({ s }: { s: Studio }) {
       const data = String(reader.result ?? ''), fit = await fitBox(data)
       const next = { ...sources, [view]: data }
       setSources(next)
-      const boxes = { front: view === 'front' ? fit : crop, back: view === 'back' ? fit : backCrop }
-      if (view === 'front') setCrop(fit); else setBackCrop(fit)
-      if (target) void applyTo(target, next, boxes)
+      const bounds = { front: view === 'front' ? fit : frontAlign, back: view === 'back' ? fit : backAlign }
+      if (view === 'front') setFrontAlign(fit); else setBackAlign(fit)
+      if (target) void applyTo(target, next, bounds)
     }
     reader.readAsDataURL(file)
   }
   const hasImage = Object.values(sources).some(Boolean)
-  async function cropSource(source: string | undefined, box: [number,number,number,number]) {
-    if (!source || (box[0]===0&&box[1]===1&&box[2]===0&&box[3]===1) || box[1]-box[0]<.04 || box[3]-box[2]<.04) return source
-    const image = new Image(); image.src = source; await image.decode()
-    const canvas = document.createElement('canvas')
-    canvas.width=Math.max(1,Math.round(image.width*(box[1]-box[0])))
-    canvas.height=Math.max(1,Math.round(image.height*(box[3]-box[2])))
-    canvas.getContext('2d')!.drawImage(image,box[0]*image.width,box[2]*image.height,(box[1]-box[0])*image.width,(box[3]-box[2])*image.height,0,0,canvas.width,canvas.height)
-    return canvas.toDataURL('image/png')
+  async function applyTo(destination = target, sourceSet = sources, bounds = {front:frontAlign,back:backAlign}) {
+    if (destination) await s.projectImage(destination, sourceSet, scale, x, y, resolution, sharpness, frontFlip, bounds.front, bounds.back)
   }
-  async function applyTo(destination = target, sourceSet = sources, boxes = {front:crop,back:backCrop}) {
-    const images = { ...sourceSet }
-    if (images.front) images.front = await cropSource(images.front,boxes.front)
-    if (images.back) images.back = await cropSource(images.back,boxes.back)
-    if (destination) await s.projectImage(destination, images, scale, x, y, resolution, sharpness, frontFlip)
-  }
-  function cropPoint(event: PointerEvent<HTMLDivElement>) {
+  function alignPoint(event: PointerEvent<HTMLDivElement>) {
     const bounds = event.currentTarget.getBoundingClientRect()
     return [Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
       Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height))] as [number, number]
   }
   return <Section title="Image texturing">
-    <p className="muted">Upload a front image; Auto-fit detects the subject bounds and maps the photo to the model. A back image is optional and fitted the same way. Drag the crop box for manual correction.</p>
+    <p className="muted">Upload a front image; Auto-fit detects the subject bounds and maps the photo to the model. A back image is optional and fitted the same way. Auto-fit aligns the subject without modifying the photo; drag the alignment box if needed.</p>
     <div className="projection-uploads">{views.map(([view, label]) => <label key={view} className="button" style={{ cursor: 'pointer' }}>
       <FileUp size={14}/>{label}{sources[view] ? ' ✓' : ''}
       <input aria-label={`Upload ${label} image`} type="file" accept="image/*" hidden onChange={event => upload(view, event.currentTarget.files?.[0])}/>
     </label>)}</div>
     {hasImage && <>
       {sources.front && <>
-        <div className="texture-crop-hint">Drag a box around the character in the front photo (head to feet) to crop away the background.</div>
-        <div ref={cropBox} className="texture-crop-box" onPointerDown={event => {
-          const point = cropPoint(event); cropStart.current = point
-          event.currentTarget.setPointerCapture(event.pointerId); setCrop([point[0], point[0], point[1], point[1]])
+        <div className="texture-align-hint">Auto-fit maps the photo’s detected subject bounds onto the model without cropping or changing the uploaded file. Drag this box to adjust alignment.</div>
+        <div ref={alignBox} className="texture-align-box" onPointerDown={event => {
+          const point = alignPoint(event); alignStart.current = point
+          event.currentTarget.setPointerCapture(event.pointerId); setFrontAlign([point[0], point[0], point[1], point[1]])
         }} onPointerMove={event => {
-          if (!cropStart.current) return
-          const point = cropPoint(event), start = cropStart.current
-          setCrop([Math.min(start[0], point[0]), Math.max(start[0], point[0]), Math.min(start[1], point[1]), Math.max(start[1], point[1])])
-        }} onPointerUp={() => { cropStart.current = null }} onPointerCancel={() => { cropStart.current = null }}>
-          <img src={sources.front} alt="Front image crop preview" draggable={false}/>
-          <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><rect x={crop[0]*1000} y={crop[2]*1000} width={(crop[1]-crop[0])*1000} height={(crop[3]-crop[2])*1000}/></svg>
+          if (!alignStart.current) return
+          const point = alignPoint(event), start = alignStart.current
+          setFrontAlign([Math.min(start[0], point[0]), Math.max(start[0], point[0]), Math.min(start[1], point[1]), Math.max(start[1], point[1])])
+        }} onPointerUp={() => { alignStart.current = null }} onPointerCancel={() => { alignStart.current = null }}>
+          <img src={sources.front} alt="Front photo alignment preview" draggable={false}/>
+          <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><rect x={frontAlign[0]*1000} y={frontAlign[2]*1000} width={(frontAlign[1]-frontAlign[0])*1000} height={(frontAlign[3]-frontAlign[2])*1000}/></svg>
         </div>
         <button className="button" onClick={async () => {
           if (!sources.front) return
-          const fitted = await fitBox(sources.front); setCrop(fitted)
-          await applyTo(target,sources,{front:fitted,back:backCrop})
-        }}>Auto-fit photo to subject</button>
+          const fitted = await fitBox(sources.front); setFrontAlign(fitted)
+          await applyTo(target,sources,{front:fitted,back:backAlign})
+        }}>Auto-align photo</button>
       </>}
       <div className="texture-image-status">
         <span>{Object.keys(sources).filter(key => sources[key as View]).length} image{Object.keys(sources).filter(key => sources[key as View]).length === 1 ? '' : 's'} loaded · one front image is enough</span>

@@ -2,12 +2,12 @@ import { BufferAttribute, CanvasTexture, SRGBColorSpace } from 'three'
 import type { BufferGeometry } from 'three'
 import type { Point } from './rig'
 
-export type CropBox = [number, number, number, number] // left, right, top, bottom in image UVs
+export type ImageBounds = [number, number, number, number] // normalized subject bounds: left, right, top, bottom
 export interface TextureBakeOptions {
   size: number
   sharpness: number
-  frontCrop: CropBox
-  backCrop: CropBox
+  frontBounds: ImageBounds
+  backBounds: ImageBounds
   frontFlip?: boolean
   scale: number
   offsetX: number
@@ -43,13 +43,14 @@ function colourFromBorder(image: CanvasImageSource, width: number, height: numbe
   for(let i=0;i<32;i++)for(const j of [0,1,30,31]){const k=(j*32+i)*4;r+=data[k];g+=data[k+1];b+=data[k+2];n++}
   return `rgb(${Math.round(r/n)},${Math.round(g/n)},${Math.round(b/n)})`
 }
-function layer(image: HTMLImageElement, crop: CropBox, size: number, sharpness: number) {
+function layer(image: HTMLImageElement, size: number, sharpness: number) {
   const c=document.createElement('canvas');c.width=c.height=size
   const x=c.getContext('2d',{willReadFrequently:true})!
   x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high'
   x.fillStyle=colourFromBorder(image,image.width,image.height);x.fillRect(0,0,size,size)
-  const [left,right,top,bottom]=crop
-  x.drawImage(image,left*image.width,top*image.height,(right-left)*image.width,(bottom-top)*image.height,0,0,size,size)
+  // Keep the original photo intact in the atlas. UVs are auto-aligned to the
+  // detected subject rectangle; no source pixels are cropped out.
+  x.drawImage(image,0,0,size,size)
   sharpen(x,size,sharpness)
   return c
 }
@@ -63,8 +64,8 @@ function faceNormal(p: BufferAttribute, i: number) {
 /** UVs and a photo atlas are generated together. Faces are split only at projection seams. */
 export function bakeProjection(source: BufferGeometry, front: HTMLImageElement, back: HTMLImageElement | undefined,
   options: TextureBakeOptions): TextureBakeResult {
-  const size=options.size, frontLayer=layer(front,options.frontCrop,size,options.sharpness)
-  const backLayer=back?layer(back,options.backCrop,size,options.sharpness):frontLayer
+  const size=options.size, frontLayer=layer(front,size,options.sharpness)
+  const backLayer=back?layer(back,size,options.sharpness):frontLayer
   const atlas=document.createElement('canvas');atlas.width=size*3;atlas.height=size*2
   const ctx=atlas.getContext('2d',{willReadFrequently:true})!
   ctx.drawImage(frontLayer,0,0);ctx.drawImage(backLayer,size,0)
@@ -75,8 +76,10 @@ export function bakeProjection(source: BufferGeometry, front: HTMLImageElement, 
   const largest=Math.max(...span),triangles=position.count/3,uv=new Float32Array(position.count*2),views=new Uint8Array(triangles)
   const uvPoints=(view:number,i:number)=>{
     const x=(position.getX(i)-min[0])/span[0],y=(position.getY(i)-min[1])/span[1]
-    if(view===0)return [adjust(options.frontFlip?1-x:x,options.offsetX),adjust(y,options.offsetY)]
-    if(view===1)return [adjust(options.frontFlip?x:1-x,options.offsetX),adjust(y,options.offsetY)]
+    const front=options.frontBounds,back=options.backBounds
+    const imageY=(bounds:ImageBounds)=>1-(bounds[2]+(1-y)*(bounds[3]-bounds[2]))
+    if(view===0)return [adjust(front[0]+(options.frontFlip?1-x:x)*(front[1]-front[0]),options.offsetX),adjust(imageY(front),options.offsetY)]
+    if(view===1)return [adjust(back[0]+(options.frontFlip?x:1-x)*(back[1]-back[0]),options.offsetX),adjust(imageY(back),options.offsetY)]
     if(view===2)return [adjust((position.getZ(i)-min[2])/largest,options.offsetX),adjust((position.getY(i)-min[1])/largest,options.offsetY)]
     if(view===3)return [adjust((bounds.max.z-position.getZ(i))/largest,options.offsetX),adjust((position.getY(i)-min[1])/largest,options.offsetY)]
     if(view===4)return [adjust(x,options.offsetX),adjust((bounds.max.z-position.getZ(i))/largest,options.offsetY)]
@@ -95,12 +98,12 @@ export function bakeProjection(source: BufferGeometry, front: HTMLImageElement, 
     }
   }
   geometry.setAttribute('uv',new BufferAttribute(uv,2))
-  fillSideTiles(ctx,size,position,uv,views,min,span,frontLayer,backLayer,frontSign)
+  fillSideTiles(ctx,size,position,uv,views,min,span,frontLayer,backLayer,frontSign,options.frontBounds,options.backBounds,options.frontFlip ?? false,options.scale,options.offsetX,options.offsetY)
   const texture=new CanvasTexture(atlas);texture.colorSpace=SRGBColorSpace;texture.flipY=true;texture.anisotropy=8;texture.needsUpdate=true
   return {geometry,texture,atlas,triangles}
 }
 function fillSideTiles(ctx:CanvasRenderingContext2D,S:number,p:BufferAttribute,uv:Float32Array,views:Uint8Array,
-  min:number[],span:number[],front:HTMLCanvasElement,back:HTMLCanvasElement,frontSign:number) {
+  min:number[],span:number[],front:HTMLCanvasElement,back:HTMLCanvasElement,frontSign:number,frontBounds:ImageBounds,backBounds:ImageBounds,flip:boolean,scale:number,offsetX:number,offsetY:number) {
   const fd=front.getContext('2d',{willReadFrequently:true})!.getImageData(0,0,S,S).data
   const bd=back.getContext('2d',{willReadFrequently:true})!.getImageData(0,0,S,S).data
   const depth=span[2]/2||1,centerZ=min[2]+span[2]/2
@@ -121,7 +124,12 @@ function fillSideTiles(ctx:CanvasRenderingContext2D,S:number,p:BufferAttribute,u
         const k=q*3,xx=l0*p.getX(k)+l1*p.getX(k+1)+l2*p.getX(k+2)
         const yy=l0*p.getY(k)+l1*p.getY(k+1)+l2*p.getY(k+2),zz=l0*p.getZ(k)+l1*p.getZ(k+1)+l2*p.getZ(k+2)
         const u=clamp((xx-min[0])/span[0],0,1),v=clamp((yy-min[1])/span[1],0,1)
-        const fx=clamp(Math.floor(u*S),0,S-1),fy=clamp(Math.floor((1-v)*S),0,S-1),bx=S-1-fx,bi=(fy*S+fx)*4,bb=(fy*S+bx)*4
+        const aligned=(value:number,offset:number)=>clamp((value-.5)/Math.max(.01,scale)+.5+offset,0,1)
+        const fu=aligned(frontBounds[0]+(flip?1-u:u)*(frontBounds[1]-frontBounds[0]),offsetX)
+        const bu=aligned(backBounds[0]+(flip?u:1-u)*(backBounds[1]-backBounds[0]),offsetX)
+        const fv=aligned(frontBounds[2]+(1-v)*(frontBounds[3]-frontBounds[2]),offsetY),bv=aligned(backBounds[2]+(1-v)*(backBounds[3]-backBounds[2]),offsetY)
+        const fx=clamp(Math.floor(fu*S),0,S-1),fy=clamp(Math.floor(fv*S),0,S-1)
+        const bx=clamp(Math.floor(bu*S),0,S-1),by=clamp(Math.floor(bv*S),0,S-1),bi=(fy*S+fx)*4,bb=(by*S+bx)*4
         const normal=faceNormal(p,k)[2]*frontSign,frontWeight=clamp(.5+.65*normal+.4*(zz-centerZ)/depth,0,1),o=(y*S+x)*4
         for(let c=0;c<3;c++)out[o+c]=bd[bb+c]+(fd[bi+c]-bd[bb+c])*frontWeight
         out[o+3]=255;covered[y*S+x]=1

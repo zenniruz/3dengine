@@ -112,7 +112,7 @@ Props start **free in the scene**. When importing one, **Start near** is only an
 
 ### Image texturing
 
-In the Inspector, open **Image texturing**, upload a front image and optionally a back image, then choose the exact character or held-prop mesh. Auto-fit detects the subject bounds in each photo; drag the crop box for manual correction. Adjust scale/offset and sharpening, and bake a 3072×2048 or 6144×4096 directional atlas. Side/top/bottom atlas tiles are raster-filled from the front/back views. You can download the PNG atlas or export the model as GLB/glTF with the texture embedded. A single photo cannot invent hidden-side detail; it fills those surfaces from the available views. Aligned orthographic T-pose photos fit best.
+In the Inspector, open **Image texturing**, upload a front image and optionally a back image, then choose the exact character or held-prop mesh. Auto-fit detects the subject bounds in each photo and maps those bounds to the model; it keeps the original photo unchanged. Drag the alignment box for manual correction. Adjust scale/offset and sharpening, and bake a 3072×2048 or 6144×4096 directional atlas. Side/top/bottom atlas tiles are raster-filled from the front/back views. You can download the PNG atlas or export the model as GLB/glTF with the texture embedded. A single photo cannot invent hidden-side detail; it fills those surfaces from the available views. Aligned orthographic T-pose photos fit best.
 
 ### 6. Export
 
