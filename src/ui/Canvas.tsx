@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Box, ChevronUp, CircleHelp, Crosshair, Cuboid, Expand, Grid2X2, Highlighter, Link2, ListTree, Maximize, Minimize, Minus, MousePointer2,
+import { Box, ChevronUp, CircleHelp, Crosshair, Cuboid, Expand, Eye, EyeOff, Grid2X2, Highlighter, Link2, ListTree, Maximize, Minimize, Minus, MousePointer2,
   Move, Plus, Rotate3D, Scan, Scaling, SlidersHorizontal, Triangle, Redo2, Undo2, X } from 'lucide-react'
 import type { Studio } from '../useStudio'
 import { Viewport } from '../view/Viewport'
@@ -70,6 +70,7 @@ export function Canvas({ s }: { s: Studio }) {
         disabled={!s.bone || (name === 'scale' && s.locked) || (name === 'translate' && s.pinned) || (name !== 'select' && s.mode === 'Animate' && !s.editingProp && !s.clip)}
         title={name === 'scale' && s.locked ? 'Scale is disabled while bone lengths are locked' : name === 'translate' && s.pinned ? 'Rotate this base or drag a lower joint' : label} active={s.tool === name} onClick={() => s.selectTool(name)}/>)}
       {s.mode !== 'Weights' && !s.connecting && <hr />}
+      <IconButton icon={s.display.skeleton ? Eye : EyeOff} size={18} active={s.display.skeleton} label={s.display.skeleton ? 'Hide bones' : 'Show bones'} onClick={() => s.toggleDisplay('skeleton')} />
       <IconButton icon={Scan} size={18} label="Frame character (F)" onClick={() => { if (s.soloProp) s.toggleSolo(); viewport.current?.frame('Perspective') }} />
       <IconButton icon={large ? Minimize : Maximize} size={16} label={large ? 'Exit full view' : 'Maximize viewport'} onClick={() => setLarge(!large)} />
     </div>

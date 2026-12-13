@@ -56,6 +56,7 @@ export class Viewport {
   private autoFrame = true
   private activeView: ViewName = 'Perspective'
   private nameView: (name: ViewName) => void
+  private texturePaint?: { target: string; mode: 'highlight' | 'shine'; radius: number; active: boolean; stroke?: { canvas: HTMLCanvasElement; data: ImageData }; undo?: { canvas: HTMLCanvasElement; data: ImageData } }
 
   constructor(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement, nameView: (name: ViewName) => void) {
     this.nameView = nameView
@@ -116,6 +117,63 @@ export class Viewport {
     canvas.addEventListener('pointerup', this.up, true)
     canvas.addEventListener('pointercancel', this.up, true)
     canvas.addEventListener('pointerleave', this.leave)
+    window.addEventListener('rigflow-texture-paint', this.texturePaintConfig as EventListener)
+  }
+
+  private texturePaintConfig = (event: CustomEvent) => {
+    const detail = event.detail as { target: string; mode: 'highlight' | 'shine'; radius: number; active: boolean; action?: 'undo' }
+    if (detail.action === 'undo') { this.undoTextureStroke(); return }
+    const existing = this.texturePaint
+    this.texturePaint = { ...detail, undo: existing?.undo }
+    this.renderer.domElement.style.cursor = detail.active ? 'crosshair' : 'default'
+  }
+  private textureDab(point: XY) {
+    const paint = this.texturePaint
+    if (!paint?.active || !this.actor) return false
+    this.aimRay(point)
+    const isProp = paint.target.startsWith('prop:')
+    const index = Number(paint.target.split(':')[1] ?? 0)
+    const meshes = isProp ? this.actor.propMeshes : this.actor.meshes
+    const targetMesh = meshes[index]
+    if (!targetMesh) return true
+    const hit = this.ray.intersectObject(targetMesh, false)
+      .find(item => item.uv && item.face)
+    if (!hit?.uv) return true
+    const meshIndex = meshes.indexOf(hit.object as typeof meshes[number])
+    const part = (isProp ? this.state.project.prop?.parts : this.state.project.parts)?.[meshIndex]
+    if (!part) return true
+    const materials = Array.isArray(part.material) ? part.material : [part.material]
+    const map = (materials[0] as typeof materials[number] & { map?: import('three').Texture | null }).map
+    const canvas = map?.image
+    if (!(canvas instanceof HTMLCanvasElement)) return true
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return true
+    const u = hit.uv.x * canvas.width, v = (1-hit.uv.y) * canvas.height
+    const radius = Math.max(3, paint.radius)
+    if (!paint.stroke) paint.stroke = { canvas, data: ctx.getImageData(0,0,canvas.width,canvas.height) }
+    ctx.save(); ctx.beginPath(); ctx.arc(u,v,radius,0,Math.PI*2)
+    if (paint.mode === 'highlight') { ctx.fillStyle = 'rgba(255,48,112,.78)'; ctx.fill() }
+    else {
+      ctx.clip(); ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = 'rgba(255,255,255,.72)'; ctx.fillRect(u-radius,v-radius,radius*2,radius*2)
+    }
+    ctx.restore(); map!.needsUpdate = true
+    return true
+  }
+  private finishTextureStroke = () => {
+    const paint = this.texturePaint, stroke = paint?.stroke
+    if (!paint || !stroke) return
+    paint.undo = stroke
+    paint.stroke = undefined
+  }
+  private undoTextureStroke = () => {
+    const paint = this.texturePaint, undo = paint?.undo
+    if (!paint || !undo) return
+    undo.canvas.getContext('2d')?.putImageData(undo.data,0,0)
+    const part = (paint.target.startsWith('prop:') ? this.state.project.prop?.parts : this.state.project.parts)?.[Number(paint.target.split(':')[1] ?? 0)]
+    const material = part && (Array.isArray(part.material) ? part.material[0] : part.material)
+    const map = material && (material as typeof material & { map?: import('three').Texture | null }).map
+    if (map) map.needsUpdate = true
+    paint.undo = undefined
   }
 
   sync(state: Studio) {
@@ -424,7 +482,11 @@ export class Viewport {
   private down = (e: PointerEvent) => {
     const s = this.state
     if (e.button !== 0 || (s.dialog && !s.fitBones && !s.connecting) || this.drag || this.gizmo.dragging) return
-    const point = this.coords(e), axis = this.axes.find(a => distance(a, point) < 10)
+    const point = this.coords(e)
+    if (this.texturePaint?.active) {
+      this.textureDab(point); this.renderer.domElement.setPointerCapture(e.pointerId); e.preventDefault(); e.stopImmediatePropagation(); return
+    }
+    const axis = this.axes.find(a => distance(a, point) < 10)
     const id = this.hitBone(point)
     if (s.connecting && !axis) {
       if (s.linkPoint) {
@@ -465,6 +527,7 @@ export class Viewport {
   }
   private move = (e: PointerEvent) => {
     const point = this.coords(e)
+    if (this.texturePaint?.active && e.buttons) { this.textureDab(point); e.preventDefault(); e.stopImmediatePropagation(); return }
     if (this.drag) {
       const { id, plane, offset, start, pin } = this.drag
       const pos = this.aimRay(point).intersectPlane(plane, new Vector3())
@@ -518,6 +581,9 @@ export class Viewport {
     }
   }
   private up = (e: PointerEvent) => {
+    if (this.texturePaint?.active) {
+      this.finishTextureStroke(); e.stopImmediatePropagation(); return
+    }
     if (this.linkDrag?.pointer === e.pointerId) {
       // Either tap twice or draw the link in a single drag.
       const start = this.linkDrag.start, point = this.coords(e)
@@ -553,6 +619,7 @@ export class Viewport {
     canvas.removeEventListener('pointerdown', this.down, true); canvas.removeEventListener('pointermove', this.move, true)
     canvas.removeEventListener('pointerup', this.up, true); canvas.removeEventListener('pointercancel', this.up, true)
     canvas.removeEventListener('pointerleave', this.leave)
+    window.removeEventListener('rigflow-texture-paint', this.texturePaintConfig as EventListener)
     this.resize.disconnect(); this.orbit.dispose(); this.gizmo.dispose(); this.floor.dispose()
     this.highlight.dispose(); this.actor?.dispose(); this.heat.dispose(); this.wire.dispose(); this.renderer.dispose(); cancelAnimationFrame(this.pending)
   }

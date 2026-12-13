@@ -29,7 +29,8 @@ export function Timeline({ s }: { s: Studio }) {
   const ids: Channel[] = s.project.bones.map((_,i) => i).filter(i => clip?.tracks[i] || i === s.selected)
   if (clip && s.selected >= 0) { const selectedIndex = ids.indexOf(s.selected); if (selectedIndex > 0) ids.splice(selectedIndex, 1); if (selectedIndex >= 0) ids.unshift(s.selected) }
   const active = s.editingProp ? 'prop' : s.selected
-  if (s.project.prop) s.editingProp ? ids.unshift('prop') : ids.push('prop')
+  // Prop keys stay out of the default animation view until the user opens the prop channel.
+  if (s.project.prop && s.editingProp) ids.unshift('prop')
   const keysFor = (id: Channel) => id === 'prop' ? clip?.propKeys : clip?.tracks[id]
   function duplicateSelectedKey() {
     if (!selectedKey || !clip) return

@@ -88,7 +88,7 @@ export function useStudio() {
   const timer = useRef<number>(0)
   const changed = useRef(false)
   const connecting = dialog === 'connect'
-  const editingProp = mode === 'Animate' && !!project.prop && focusProp
+  const editingProp = !!project.prop && focusProp
   const soloProp = editingProp && isolated && display.prop && !playing
   const locked = mode === 'Animate' && !editingProp && lockLengths
   const pinned = locked && chainRoot(project.bones, selected)
@@ -125,8 +125,9 @@ export function useStudio() {
     if (focusProp) { setFocusProp(false); setIsolated(false); setTool('select') }
   }
   function editProp() {
-    play(false); setMode('Animate'); setFocusProp(true)
-    if (!editingProp || tool === 'select') setTool('translate')
+    play(false); setFocusProp(true)
+    if (mode === 'Animate' && (!editingProp || tool === 'select')) setTool('translate')
+    else if (mode === 'Rig' && activeTool === 'select') setTool('translate')
     setDisplay(d => d.prop ? d : { ...d, prop: true })
     if (drawer === 'left') setDrawer(null)
   }
@@ -340,7 +341,7 @@ export function useStudio() {
     return poseGroup(id).filter(i => clip.layers?.[i] && clip.tracks[i].some(k => k.frame === at))
   }
   function key(remove = false, track?: Channel) {
-    const id = track ?? (editingProp ? 'prop' : selected)
+    const id = track ?? (editingProp && mode === 'Animate' ? 'prop' : selected)
     if (!clip) { notify('Choose a clip first.'); return }
     if (id === 'prop') {
       if (!project.prop || (remove && !clip.propKeys?.some(k => k.frame === frame))) return
@@ -418,9 +419,8 @@ export function useStudio() {
     if (!bone) return
     if (!locked && local.scale.some(n => n < .001 || !Number.isFinite(n))) { notify('Scale must be positive.'); return }
     if (editingProp && project.prop) {
-      // Start with a reusable fit. After the first prop key, editing in this
-      // clip auto-keys the object, not its parent or the shared grip.
-      if (clip) updateClip(setPropKey(clip, frame, local))
+      // Rig mode edits the reusable shared grip; Animate mode can key prop motion.
+      if (mode === 'Animate' && clip) updateClip(setPropKey(clip, frame, local))
       else update({ ...project, prop: { ...project.prop, grip: local } })
       if (!display.prop) setDisplay(d => ({ ...d, prop: true }))
     } else if (mode === 'Animate') {
@@ -430,10 +430,11 @@ export function useStudio() {
     }
   }
   function addProp(name: string, parts: Part[], near = -1) {
-    // Adding a prop opens Animate, even from the rest-pose workspace.
-    const current = clip ? poseAt(project.bones, clip, frame) : project.bones
+    // Place the prop in Rig first; animation is an explicit next step.
+    const current = mode === 'Animate' && clip ? poseAt(project.bones, clip, frame) : project.bones
     const prop = placeProp(project, current, name, parts, near)
-    update(replaceProp(project, prop)); editProp(); setTool('translate'); setIsolated(false)
+    update(replaceProp(project, prop)); setMode('Rig'); setFocusProp(true); setTool('translate'); setIsolated(false)
+    setDisplay(d => ({ ...d, prop: true }))
     // A model dropped on the main canvas can also be kept from Review.
     // Its parts now belong to the prop; closing must not dispose them.
     setReview(null); showDialog(null); setDrawer(null)

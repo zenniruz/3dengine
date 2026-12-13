@@ -72,7 +72,7 @@ function Transforms({ s }: { s: Studio }) {
   const [linked, set] = useState(true)
   const prop = s.editingProp, animate = s.mode === 'Animate' && !prop
   const local = prop ? s.grip! : s.pose[s.selected]
-  const keyed = prop && !!s.clip?.propKeys?.length
+  const keyed = prop && s.mode === 'Animate' && !!s.clip?.propKeys?.length
   const editing = !s.playing && (!animate || !!s.clip)
   const target = s.locked && s.bone.parent >= 0 ? unpack(worldMatrices(s.project.bones, s.pose)[s.selected]).position : null
   const chain = target && limb(s.project.bones, s.selected)
@@ -132,7 +132,7 @@ function Transforms({ s }: { s: Studio }) {
 }
 function PropInspector({ s }: { s: Studio }) {
   const prop = s.project.prop!, parent = s.project.bones[prop.bone]
-  const keyed = !!s.clip?.propKeys?.length
+  const keyed = s.mode === 'Animate' && !!s.clip?.propKeys?.length
   const aim = s.project.clips.findIndex(c => c.name === 'Aim')
   return <>
     <div className="joint-title">
@@ -211,7 +211,13 @@ function ImageProjection({ s }: { s: Studio }) {
   const [frontFlip, setFrontFlip] = useState(false)
   const [frontAlign, setFrontAlign] = useState<[number, number, number, number]>([0, 1, 0, 1])
   const [backAlign, setBackAlign] = useState<[number, number, number, number]>([0, 1, 0, 1])
+  const [brushMode, setBrushMode] = useState<'highlight' | 'shine'>('highlight')
+  const [brushRadius, setBrushRadius] = useState(24)
+  const [painting, setPainting] = useState(false)
   const alignStart = useRef<[number, number] | null>(null)
+  function configureTextureBrush(active = painting, action?: 'undo') {
+    window.dispatchEvent(new CustomEvent('rigflow-texture-paint', { detail: { target, mode: brushMode, radius: brushRadius, active, action } }))
+  }
   const alignBox = useRef<HTMLDivElement>(null)
   const views: [View, string][] = [['front','Front image'], ['back','Back image (optional)']]
   async function fitBox(source: string): Promise<[number, number, number, number]> {
@@ -309,6 +315,24 @@ function ImageProjection({ s }: { s: Studio }) {
         <option value={1024}>3072 × 2048 · Standard</option><option value={2048}>6144 × 4096 · High detail</option>
       </Select></div>
       <Range label="Detail sharpening" value={sharpness} min={0} max={2} change={setSharpness}/>
+      <Section title="3D touch-up brush">
+        <p className="muted">Paint directly on the chosen mesh in the viewport. Highlight marks areas pink; Shine brightens the mapped pixels. Painting is limited to the selected target mesh.</p>
+        <div className="segments">
+          {(['highlight', 'shine'] as const).map(mode => <button key={mode} aria-pressed={brushMode === mode} onClick={() => {
+            setBrushMode(mode); window.dispatchEvent(new CustomEvent('rigflow-texture-paint', { detail: { target, mode, radius: brushRadius, active: painting } }))
+          }}>{mode === 'highlight' ? 'Highlight' : 'Shine'}</button>)}
+        </div>
+        <Range label="Brush size" min={4} max={96} value={brushRadius} suffix=" px" change={radius => {
+          setBrushRadius(radius); window.dispatchEvent(new CustomEvent('rigflow-texture-paint', { detail: { target, mode: brushMode, radius, active: painting } }))
+        }} />
+        <div className="rig-buttons">
+          <button className={`button ${painting ? 'accent-outline' : ''}`} disabled={!target} onClick={() => {
+            const next = !painting; setPainting(next)
+            window.dispatchEvent(new CustomEvent('rigflow-texture-paint', { detail: { target, mode: brushMode, radius: brushRadius, active: next } }))
+          }}>{painting ? 'Stop painting' : 'Start painting'}</button>
+          <button className="button" disabled={!target} onClick={() => configureTextureBrush(false, 'undo')}>Undo stroke</button>
+        </div>
+      </Section>
       <button className="button wide accent-outline" disabled={!target || (!s.project.parts.length && !s.project.prop?.parts.length)}
         onClick={() => void applyTo(target, sources)}><ImagePlus size={15}/> Bake front/back texture</button>
       <button className="button wide" disabled={!target} onClick={() => s.downloadTexture(target)}><Download size={15}/> Download texture PNG</button>
