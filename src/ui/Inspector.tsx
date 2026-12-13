@@ -210,33 +210,65 @@ function ImageProjection({ s }: { s: Studio }) {
   const [sharpness, setSharpness] = useState(.7)
   const [frontFlip, setFrontFlip] = useState(false)
   const [crop, setCrop] = useState<[number, number, number, number]>([0, 1, 0, 1])
+  const [backCrop, setBackCrop] = useState<[number, number, number, number]>([0, 1, 0, 1])
   const cropStart = useRef<[number, number] | null>(null)
   const cropBox = useRef<HTMLDivElement>(null)
   const views: [View, string][] = [['front','Front image'], ['back','Back image (optional)']]
+  async function fitBox(source: string): Promise<[number, number, number, number]> {
+    const image = new Image(); image.src = source; await image.decode()
+    const width = 200, height = Math.max(1, Math.round(width * image.height / image.width))
+    const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height
+    const context = canvas.getContext('2d',{willReadFrequently:true})!; context.drawImage(image,0,0,width,height)
+    const data = context.getImageData(0,0,width,height).data
+    let r=0,g=0,b=0,n=0
+    for(let i=0;i<width;i++) for(const row of [0,1,height-2,height-1]) {
+      const k=(Math.max(0,row)*width+i)*4; r+=data[k];g+=data[k+1];b+=data[k+2];n++
+    }
+    r/=n;g/=n;b/=n
+    const columns=new Uint16Array(width), rows=new Uint16Array(height)
+    for(let row=1;row<height-1;row++) for(let col=1;col<width-1;col++) {
+      const k=(row*width+col)*4
+      const diff=Math.abs(data[k]-r)+Math.abs(data[k+1]-g)+Math.abs(data[k+2]-b)
+      const gx=Math.abs(data[k+4]-data[k-4])+Math.abs(data[k+5]-data[k-3])
+      const gy=Math.abs(data[k+width*4]-data[k-width*4])+Math.abs(data[k+width*4+1]-data[k-width*4+1])
+      if(diff>45||gx+gy>40){columns[col]++;rows[row]++}
+    }
+    const extent=(counts:Uint16Array):[number,number]=>{
+      let lo=0,hi=counts.length-1;while(lo<hi&&counts[lo]<3)lo++;while(hi>lo&&counts[hi]<3)hi--
+      return [lo/counts.length,(hi+1)/counts.length]
+    }
+    const [left,right]=extent(columns),[top,bottom]=extent(rows)
+    if(right-left<.3||bottom-top<.3)return [0,1,0,1]
+    const pad=.004
+    return [Math.max(0,left-pad),Math.min(1,right+pad),Math.max(0,top-pad),Math.min(1,bottom+pad)]
+  }
   function upload(view: View, file?: File) {
     if (!file) return
     const reader = new FileReader()
-    reader.onload = () => {
-      const data = String(reader.result ?? '')
+    reader.onload = async () => {
+      const data = String(reader.result ?? ''), fit = await fitBox(data)
       const next = { ...sources, [view]: data }
       setSources(next)
-      if (view === 'front') setCrop([0, 1, 0, 1])
-      if (target) void applyTo(target, next)
+      const boxes = { front: view === 'front' ? fit : crop, back: view === 'back' ? fit : backCrop }
+      if (view === 'front') setCrop(fit); else setBackCrop(fit)
+      if (target) void applyTo(target, next, boxes)
     }
     reader.readAsDataURL(file)
   }
   const hasImage = Object.values(sources).some(Boolean)
-  async function applyTo(destination = target, sourceSet = sources) {
+  async function cropSource(source: string | undefined, box: [number,number,number,number]) {
+    if (!source || (box[0]===0&&box[1]===1&&box[2]===0&&box[3]===1) || box[1]-box[0]<.04 || box[3]-box[2]<.04) return source
+    const image = new Image(); image.src = source; await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width=Math.max(1,Math.round(image.width*(box[1]-box[0])))
+    canvas.height=Math.max(1,Math.round(image.height*(box[3]-box[2])))
+    canvas.getContext('2d')!.drawImage(image,box[0]*image.width,box[2]*image.height,(box[1]-box[0])*image.width,(box[3]-box[2])*image.height,0,0,canvas.width,canvas.height)
+    return canvas.toDataURL('image/png')
+  }
+  async function applyTo(destination = target, sourceSet = sources, boxes = {front:crop,back:backCrop}) {
     const images = { ...sourceSet }
-    if (images.front && crop[1] - crop[0] > .04 && crop[3] - crop[2] > .04 && (crop[0] > 0 || crop[1] < 1 || crop[2] > 0 || crop[3] < 1)) {
-      const image = new Image(); image.src = images.front; await image.decode()
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.max(1, Math.round(image.width * (crop[1] - crop[0])))
-      canvas.height = Math.max(1, Math.round(image.height * (crop[3] - crop[2])))
-      canvas.getContext('2d')!.drawImage(image, crop[0] * image.width, crop[2] * image.height,
-        crop[1] * image.width - crop[0] * image.width, crop[3] * image.height - crop[2] * image.height, 0, 0, canvas.width, canvas.height)
-      images.front = canvas.toDataURL('image/png')
-    }
+    if (images.front) images.front = await cropSource(images.front,boxes.front)
+    if (images.back) images.back = await cropSource(images.back,boxes.back)
     if (destination) await s.projectImage(destination, images, scale, x, y, resolution, sharpness, frontFlip)
   }
   function cropPoint(event: PointerEvent<HTMLDivElement>) {
@@ -245,7 +277,7 @@ function ImageProjection({ s }: { s: Studio }) {
       Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height))] as [number, number]
   }
   return <Section title="Image texturing">
-    <p className="muted">Upload one front image and choose the target mesh to apply it. A back image is optional. Adjust scale or offsets and re-apply.</p>
+    <p className="muted">Upload a front image; Auto-fit detects the subject bounds and maps the photo to the model. A back image is optional and fitted the same way. Drag the crop box for manual correction.</p>
     <div className="projection-uploads">{views.map(([view, label]) => <label key={view} className="button" style={{ cursor: 'pointer' }}>
       <FileUp size={14}/>{label}{sources[view] ? ' ✓' : ''}
       <input aria-label={`Upload ${label} image`} type="file" accept="image/*" hidden onChange={event => upload(view, event.currentTarget.files?.[0])}/>
@@ -264,14 +296,18 @@ function ImageProjection({ s }: { s: Studio }) {
           <img src={sources.front} alt="Front image crop preview" draggable={false}/>
           <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><rect x={crop[0]*1000} y={crop[2]*1000} width={(crop[1]-crop[0])*1000} height={(crop[3]-crop[2])*1000}/></svg>
         </div>
-        <button className="button" onClick={() => setCrop([0,1,0,1])}>Reset crop</button>
+        <button className="button" onClick={async () => {
+          if (!sources.front) return
+          const fitted = await fitBox(sources.front); setCrop(fitted)
+          await applyTo(target,sources,{front:fitted,back:backCrop})
+        }}>Auto-fit photo to subject</button>
       </>}
       <div className="texture-image-status">
         <span>{Object.keys(sources).filter(key => sources[key as View]).length} image{Object.keys(sources).filter(key => sources[key as View]).length === 1 ? '' : 's'} loaded · one front image is enough</span>
       </div>
       <div className="inline-field">Target mesh<Select label="Target mesh" value={target} onChange={value => {
         const chosen = String(value); setTarget(chosen)
-        if (chosen && hasImage) void s.projectImage(chosen, sources, scale, x, y)
+        if (chosen && hasImage) void applyTo(chosen)
       }}>
         <option value="">Choose a specific mesh…</option>
         <optgroup label="Character">{s.project.parts.map((item, index) => <option key={`mesh:${index}`} value={`mesh:${index}`}>{item.name}</option>)}</optgroup>
