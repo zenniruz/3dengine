@@ -354,7 +354,7 @@ footer button:hover { color: white; }
 .modal.ai-modal .form-label > svg { vertical-align: middle; display: inline; }
 .modal.ai-modal input, .modal.ai-modal textarea { width: 100%; color: var(--fg); background: var(--base); border: 1px solid var(--line); border-radius: 6px; padding: 9px 10px; font: inherit; font-size: 12px; }
 .modal.ai-modal textarea { resize: vertical; min-height: 108px; line-height: 1.5; }
-.modal.ai-modal .inline-field input { width: 58%; }
+.modal.ai-modal .inline-field input, .modal.ai-modal .inline-field select { width: 58%; height: 32px; color: var(--fg); background: var(--base); border: 1px solid var(--line); border-radius: 6px; padding: 0 9px; font-size: 12px; }
 .modal.ai-modal .ai-disclaimer { color: var(--sub); font-size: 11px; line-height: 1.5; margin-top: 10px; }
 .modal.ai-modal .ai-result { border: 1px solid var(--line); background: var(--base); border-radius: 8px; padding: 12px; margin-top: 12px; }
 .modal.ai-modal .ai-result > div { display: flex; align-items: center; gap: 8px; }

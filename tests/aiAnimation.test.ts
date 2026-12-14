@@ -1,11 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import { generateBodyAnimation } from '../src/studio/aiAnimation'
-import { bodyTemplate } from '../src/studio/bodyAnimation'
-import { role } from '../src/studio/rig'
-
-test('OpenRouter body generation sends strict body-only JSON schema and converts the response', async () => {
-  const ids = bodyTemplate().map(b => role(b.name))
+test('OpenRouter body generation sends broadly compatible body-only request and converts the response', async () => {
   const arms = ['upperarm_l', 'forearm_l', 'upperarm_r', 'forearm_r']
     .map(id => ({ id, rotation: [0, 0, id === 'upperarm_r' ? 35 : 0] }))
   const result = { name: 'Hello wave', poses: [
@@ -21,12 +17,12 @@ test('OpenRouter body generation sends strict body-only JSON schema and converts
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }) as typeof fetch
   try {
-    const generated = await generateBodyAnimation({ apiKey: 'secret-test-key', model: 'provider/test', prompt: 'Wave hello', frames: 24 })
+    const generated = await generateBodyAnimation({ apiKey: 'secret-test-key', model: 'provider/test', prompt: 'Wave hello', frames: 24, effort: 'high' })
     assert.equal(request?.headers.get('authorization'), 'Bearer secret-test-key')
     assert.equal(request?.body.model, 'provider/test')
-    assert.equal(request?.body.provider.require_parameters, true)
-    assert.equal(request?.body.response_format.json_schema.strict, true)
-    assert.deepEqual(request?.body.response_format.json_schema.schema.properties.poses.items.properties.joints.items.properties.id.enum, ids)
+    assert.deepEqual(request?.body.reasoning, { effort: 'high' })
+    assert.equal('provider' in (request?.body ?? {}), false)
+    assert.equal('response_format' in (request?.body ?? {}), false)
     assert.ok(request?.body.messages[1].content.includes('Wave hello'))
     assert.equal(generated.draft.name, 'Hello wave')
     assert.equal(generated.motion.frames, 24)
@@ -41,6 +37,22 @@ test('OpenRouter errors, invalid JSON and aborted requests are not accepted as c
     await assert.rejects(generateBodyAnimation({ apiKey: 'x', model: 'missing/model', prompt: 'Wave', frames: 24 }), /Model unavailable/)
     globalThis.fetch = (async () => new Response(JSON.stringify({ choices: [{ message: { content: 'not json' } }] }), { status: 200 })) as typeof fetch
     await assert.rejects(generateBodyAnimation({ apiKey: 'x', model: 'provider/model', prompt: 'Wave', frames: 24 }), /not valid JSON/)
+    const joints = ['upperarm_l', 'forearm_l', 'upperarm_r', 'forearm_r'].map(id => ({ id, rotation: [0,0,0] }))
+    const content = JSON.stringify({ name: 'Wave', poses: [
+      { frame: 0, ease: 'linear', hipsOffset: [0,0,0], joints },
+      { frame: 24, ease: 'linear', hipsOffset: [0,0,0], joints },
+    ] })
+    const sent: Record<string, any>[] = []; let attempt = 0
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body))); attempt++
+      if (attempt === 1) return new Response(JSON.stringify({ error: { message: 'No endpoints found that can handle the requested parameters.' } }), { status: 404 })
+      return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 })
+    }) as typeof fetch
+    const fallback = await generateBodyAnimation({ apiKey: 'x', model: 'anthropic/claude-sonnet-5.5', prompt: 'Wave', frames: 24, effort: 'medium' })
+    assert.equal(attempt, 2)
+    assert.deepEqual(sent[0].reasoning, { effort: 'medium' })
+    assert.equal('reasoning' in sent[1], false)
+    assert.equal(fallback.effortApplied, false)
     const controller = new AbortController(); controller.abort()
     globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
