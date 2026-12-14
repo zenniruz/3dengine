@@ -34,6 +34,18 @@ test.afterEach(async ({ page }) => {
   expect(await page.pageErrors()).toEqual([])
 })
 
+test('New animation opens the AI body chat and keeps manual keyframing available', async ({ page }) => {
+  await button(page, 'Create clip').click()
+  const dialog = page.getByRole('dialog', { name: 'Generate body animation' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByLabel('OpenRouter API key')).toBeVisible()
+  await expect(dialog.getByLabel('OpenRouter model ID')).toHaveValue('z-ai/glm-5.4')
+  await expect(dialog.getByLabel('Describe the body animation')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Manual keyframes' }).click()
+  await expect(page.getByRole('dialog', { name: 'New animation clip' })).toBeVisible()
+  await expect(page.getByLabel('Duration (frames)')).toBeVisible()
+})
+
 test('bind edits, preview and sparse keys survive an animated GLB round trip', async ({ page }) => {
   await edit(page, 'Position Y', 1.12)
   await button(page, 'Undo (Ctrl Z)').click()

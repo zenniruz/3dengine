@@ -347,6 +347,21 @@ footer button:hover { color: white; }
 
 /* File workflows, template fitting and keyboard help */
 .modal { border: 1px solid #414451; border-radius: 14px; color: var(--fg); background: #1e2128; padding: 0; width: min(432px,94vw); max-height: 92dvh; box-shadow: 0 14px 50px #0008; }
+.modal.ai-modal { width: min(620px,95vw); }
+.modal.ai-modal .modal-inner { max-height: 92dvh; overflow: auto; }
+.modal.ai-modal .modal-title h2 { display: flex; align-items: center; gap: 8px; }
+.modal.ai-modal .form-label { display: flex; flex-direction: column; gap: 6px; }
+.modal.ai-modal .form-label > svg { vertical-align: middle; display: inline; }
+.modal.ai-modal input, .modal.ai-modal textarea { width: 100%; color: var(--fg); background: var(--base); border: 1px solid var(--line); border-radius: 6px; padding: 9px 10px; font: inherit; font-size: 12px; }
+.modal.ai-modal textarea { resize: vertical; min-height: 108px; line-height: 1.5; }
+.modal.ai-modal .inline-field input { width: 58%; }
+.modal.ai-modal .ai-disclaimer { color: var(--sub); font-size: 11px; line-height: 1.5; margin-top: 10px; }
+.modal.ai-modal .ai-result { border: 1px solid var(--line); background: var(--base); border-radius: 8px; padding: 12px; margin-top: 12px; }
+.modal.ai-modal .ai-result > div { display: flex; align-items: center; gap: 8px; }
+.modal.ai-modal .ai-result > div svg { color: var(--orange); }
+.modal.ai-modal .ai-result p { margin: 7px 0 0; font-size: 12px; }
+.modal.ai-modal .ai-wait { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--label); }
+.modal.ai-modal .ai-wait svg { animation: spin 1s linear infinite; }
 .modal::backdrop { background: #090c13ba; }
 .modal-inner { padding: 22px 23px; }
 .modal-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 12px; }

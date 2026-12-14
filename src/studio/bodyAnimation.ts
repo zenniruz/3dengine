@@ -21,7 +21,7 @@ function ease(t: number, mode: BodyEase) {
 
 /** Stable source rig for text generation: one-meter, Y-up, +Z-forward, T-pose. */
 export function bodyTemplate(): Joint[] {
-  return humanoid(new Box3(new Vector3(0, 0, 0), new Vector3(1, 1, 1)), { ...defaultFit, spread: 90 })
+  return humanoid(new Box3(new Vector3(-.5, 0, -.5), new Vector3(.5, 1, .5)), { ...defaultFit, spread: 90 })
 }
 
 function validateDraft(draft: BodyDraft, bones: Joint[]) {

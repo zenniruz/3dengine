@@ -289,6 +289,12 @@ export function useStudio() {
     changeClip(project.clips.length); moveFrame(0); open(null)
     if (!editingProp) switchMode('Animate')
   }
+  function addGeneratedClip(motion: Motion) {
+    const name = uniqueName(motion.name, project.clips.map(c => c.name))
+    update({ ...project, clips: [...project.clips, { ...motion, name }] })
+    changeClip(project.clips.length); moveFrame(0); play(false)
+    setMode('Animate'); setFocusProp(false); setTool('select'); setIsolated(false); open(null)
+  }
   function deleteClip() {
     const clips = project.clips.filter((_, i) => i !== clipIndex)
     update({ ...project, clips }); changeClip(0); moveFrame(0); open(null)
@@ -618,7 +624,7 @@ export function useStudio() {
     })
   }
   return { project, update, mode, switchMode, tool, selectTool, selected, select, bone, pose, clip, clipIndex, selectClip,
-    frame, playing, loop, setLoop, speed, setSpeed, togglePlay, scrub, key, moveKey, duplicateKey, removeKeyAt, projectImage, downloadTexture, updateClip, addClip, createClip, deleteClip,
+    frame, playing, loop, setLoop, speed, setSpeed, togglePlay, scrub, key, moveKey, duplicateKey, removeKeyAt, projectImage, downloadTexture, updateClip, addClip, createClip, addGeneratedClip, deleteClip,
     display, toggleDisplay, brush, setBrush, picked, setPicked, mirror, setMirror, keepChildren, setKeepChildren,
     previewBones, chainOptions, setChainOptions, chainPlan, startChains, createChains, linkChains, setLinkChains, arc, pinned,
     fit, setFit, fitBones, pins, pairPins, setPairPins, pinJoint, clearPins: () => setPins(new Map()),

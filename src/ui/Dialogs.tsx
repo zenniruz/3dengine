@@ -9,6 +9,7 @@ import { defaultHand } from '../studio/grip'
 import { digits, fingerPlan } from '../studio/fingers'
 import type { FingerOptions } from '../studio/fingers'
 import { emptyMotion, retimeMotion } from '../studio/motion'
+import { AiBodyDialog } from './AiBodyDialog'
 import type { Format, Include } from '../studio/export'
 import { IconButton, Range, Select, Toggle } from './Controls'
 
@@ -125,6 +126,7 @@ function ExportDialog({ s }: { s: Studio }) {
 }
 function NameDialog({ s }: { s: Studio }) {
   const add = s.dialog === 'add', create = s.dialog === 'newClip'
+  const [useAi, setUseAi] = useState(create)
   const clip = create ? emptyMotion(s.project.clips) : s.dialog === 'clip' ? s.clip : null
   const [name, rename] = useState(add ? 'Bone' : clip ? clip.name : s.project.name)
   const [frames, duration] = useState(String(clip?.frames ?? 72))
@@ -146,7 +148,9 @@ function NameDialog({ s }: { s: Studio }) {
     } else s.update({ ...s.project, name: name.trim() })
     s.open(null)
   }
+  if (create && useAi) return <AiBodyDialog s={s} onManual={() => setUseAi(false)} />
   return <Modal s={s} title={add ? 'Add bone' : create ? 'New animation clip' : clip ? 'Clip settings' : 'Rename project'}>
+    {create && <div className="segments"><button onClick={() => setUseAi(true)}>AI body</button><button aria-pressed>Manual keyframes</button></div>}
     <label className="form-label">Name<input maxLength={55} autoFocus value={name} onFocus={e => e.target.select()} onChange={e => rename(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') submit() }}/></label>
     {add && <><label className="form-label">Parent</label><Select label="New bone parent" value={parent} onChange={n => set(+n)}>
       <option value={-1}>None · Root</option>{s.project.bones.map((b,i) => <option key={i} value={i}>{b.name}</option>)}
@@ -235,7 +239,7 @@ export function Dialogs({ s }: { s: Studio }) {
     case 'fingers': return <FingersDialog s={s} />
     case 'chains': return <ChainsDialog s={s} />
     case 'export': return <ExportDialog s={s} />
-    case 'add': case 'newClip': case 'clip': case 'rename': return <NameDialog s={s} />
+    case 'add': case 'newClip': case 'clip': case 'rename': return <NameDialog key={s.dialog} s={s} />
     case 'hold': return <Modal s={s} title={`Fit hands throughout ${s.clip.name}?`}>
       <p>Replace arm, wrist and supported finger rotations in this clip with a two-handed hold using the current grip. Other tracks and clips stay unchanged. You can undo this edit.</p>
       <Actions s={s} text="Fit hands" action={() => s.keyHold(true)} /></Modal>
