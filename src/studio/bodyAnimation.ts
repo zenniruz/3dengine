@@ -58,8 +58,8 @@ function validateDraft(draft: BodyDraft, bones: Joint[]) {
     if (missing.length) throw new Error(`Pose ${pose.frame} must explicitly set both upper arms and forearms (${missing.join(', ')}).`)
     const offset = pose.hipsOffset ?? [0, 0, 0]
     if (!Array.isArray(offset) || offset.length !== 3 || !offset.every(Number.isFinite)
-      || offset.some(n => Math.abs(n) > .25))
-      throw new Error(`Pose ${pose.frame} hipsOffset must be a finite character-height fraction within ±0.25.`)
+      || offset.some(n => Math.abs(n) > 1))
+      throw new Error(`Pose ${pose.frame} hipsOffset ${JSON.stringify(offset)} must be finite and stay within ±1.0 character heights per axis. For less travel, ask for an in-place action.`)
   }
   if (draft.poses[0].frame !== 0 || draft.poses.at(-1)!.frame !== draft.frames)
     throw new Error('Include explicit poses at frame 0 and the final frame.')

@@ -91,6 +91,12 @@ test('body draft rejects missing arms, duplicate or unknown joints, bad rotation
   const outOfRange = draft()
   outOfRange.poses[0].joints[0].rotation[0] = 181
   assert.throws(() => compileBodyDraft(template, outOfRange), /finite XYZ angles/)
+  const travelling = draft()
+  travelling.poses[1].hipsOffset = [.6, .4, -.5]
+  assert.doesNotThrow(() => compileBodyDraft(template, travelling))
+  const excessiveTravel = draft()
+  excessiveTravel.poses[1].hipsOffset = [1.2, 0, 0]
+  assert.throws(() => compileBodyDraft(template, excessiveTravel), /hipsOffset .*±1.0 character heights/)
   assert.throws(() => compileBodyDraft(template, draft([pose(1), pose(24)])), /frame 0 and the final frame/)
   assert.throws(() => compileBodyDraft(template, draft([pose(0), pose(0)])), /unique, increasing integers/)
 })
